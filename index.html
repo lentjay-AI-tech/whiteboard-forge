@@ -1,0 +1,50 @@
+<!doctype html><html><head><meta charset=utf-8><title>WhiteboardForge Studio</title>
+<style>body{font-family:system-ui;margin:0;background:#0f1220;color:#eef}header{padding:18px 24px;background:#171b31}
+h1{margin:0}.sub{opacity:.75}main{display:grid;grid-template-columns:1fr 380px;gap:16px;padding:16px}
+.card{background:#1b2038;border-radius:14px;padding:16px}label{display:block;margin:12px 0 4px;font-weight:600}
+input,textarea,select{width:100%;padding:10px;border-radius:8px;border:1px solid #39406b;background:#12162a;color:#fff;box-sizing:border-box}
+button{background:#ffcf3f;border:0;padding:13px 20px;border-radius:10px;font-weight:800;cursor:pointer;width:100%;margin-top:14px}
+.chip{display:inline-block;background:#2a3060;border-radius:20px;padding:3px 10px;margin:2px;font-size:13px}
+.free{color:#5ee08a;font-weight:700}video{width:100%;border-radius:10px;background:#000}
+@media(max-width:900px){main{grid-template-columns:1fr}}</style></head><body>
+<header><h1>🎬 WhiteboardForge Studio</h1><div class=sub>Our Golpo — easier, better, <span class=free>everything free, no watermark, unlimited</span></div></header>
+<main><section class=card>
+<label>Title</label><input id=title value="Why Compound Interest Beats Timing the Market">
+<label>Prompt (or paste full script below)</label><input id=prompt placeholder="Explain anything...">
+<label>Script / document text</label><textarea id=script rows=7 placeholder="Paste script, doc text, or leave blank to build from prompt"></textarea>
+<label>Upload document (.txt/.md)</label><input type=file id=doc accept=".txt,.md">
+<label>Animation type</label><select id=style></select>
+<label>Video kind / template</label><select id=kind></select>
+<label>Channel (sets our voice)</label><select id=channel></select>
+<label>Voice — our Google TTS list (Gemini 3.8 Flash TTS)</label><select id=voice></select>
+<label>Aspect</label><select id=aspect><option>16:9</option><option>9:16</option></select>
+<label>Google video clips</label><select id=gvid><option>Whiteboard only (free)</option>
+<option>+ Flow Veo 3.1 Lite clips (free 50 credits/day)</option>
+<option>+ Flow Gemini Omni Flash 1.2 clips</option></select>
+<button onclick=render()>▶ Create video — FREE</button>
+<p id=status></p><video id=player controls></video>
+</section><aside class=card><h3>Everything unlocked</h3>
+<div id=chips></div><h3>Editor team + gurus</h3>
+<p>Pollard · Sixel · Coates · Murch · Wall · Schoonmaker<br>
+Galloway · Hoyos · Donaldson · Rosenblum — hook, retention, no dead air, >90 gate.</p>
+<h3>Projects</h3><div id=projects>—</div></aside></main>
+<script>
+const VOICES=[{"name": "Zephyr", "character": "Bright", "gender": "F"}, {"name": "Puck", "character": "Upbeat", "gender": "M"}, {"name": "Charon", "character": "Informative", "gender": "M"}, {"name": "Kore", "character": "Firm", "gender": "F"}, {"name": "Fenrir", "character": "Excitable", "gender": "M"}, {"name": "Leda", "character": "Youthful", "gender": "F"}, {"name": "Orus", "character": "Firm", "gender": "M"}, {"name": "Aoede", "character": "Breezy", "gender": "F"}, {"name": "Callirrhoe", "character": "Easy-going", "gender": "F"}, {"name": "Autonoe", "character": "Bright", "gender": "F"}, {"name": "Enceladus", "character": "Breathy", "gender": "M"}, {"name": "Iapetus", "character": "Clear", "gender": "M"}, {"name": "Umbriel", "character": "Easy-going", "gender": "M"}, {"name": "Algieba", "character": "Smooth", "gender": "M"}, {"name": "Despina", "character": "Smooth", "gender": "F"}, {"name": "Erinome", "character": "Clear", "gender": "F"}, {"name": "Algenib", "character": "Gravelly", "gender": "M"}, {"name": "Rasalgethi", "character": "Informative", "gender": "M"}, {"name": "Laomedeia", "character": "Upbeat", "gender": "F"}, {"name": "Achernar", "character": "Soft", "gender": "F"}, {"name": "Alnilam", "character": "Firm", "gender": "M"}, {"name": "Schedar", "character": "Even", "gender": "M"}, {"name": "Gacrux", "character": "Mature", "gender": "F"}, {"name": "Pulcherrima", "character": "Forward", "gender": "F"}, {"name": "Achird", "character": "Friendly", "gender": "M"}, {"name": "Zubenelgenubi", "character": "Casual", "gender": "M"}, {"name": "Vindemiatrix", "character": "Gentle", "gender": "F"}, {"name": "Sadachbia", "character": "Lively", "gender": "M"}, {"name": "Sadaltager", "character": "Knowledgeable", "gender": "M"}, {"name": "Sulafat", "character": "Warm", "gender": "F"}, {"name": "Reginald (deep English male)", "character": "Money pig CTA", "gender": "M"}],CH={"chronos-ledger": "Algenib", "under-10-minute-money": "Reginald (deep English male)", "under-10-minute-truths": "Charon", "closed-for-business": "Orus", "ai-automation": "Puck", "stoic-sovereign-composite": "Sadaltager", "written-in-scripture": "Gacrux", "revelation-show": "Algenib", "rabbit-hole-radio": "Fenrir", "sadie-on-a-budget": "Sulafat", "atlas-files": "Rasalgethi", "grid-down-protocol": "Fenrir", "default": "Kore"},STYLES=["whiteboard", "canvas", "2d", "3d", "chalkboard", "infographic", "stickman", "documentary"],KINDS=["explainer", "money", "history", "bible", "stoic", "news", "business", "shorts", "podcast", "product"];
+const $=id=>document.getElementById(id);
+STYLES.forEach(s=>$('style').innerHTML+=`<option>${s}</option>`);
+KINDS.forEach(s=>$('kind').innerHTML+=`<option>${s}</option>`);
+Object.keys(CH).forEach(c=>$('channel').innerHTML+=`<option>${c}</option>`);
+VOICES.forEach(v=>$('voice').innerHTML+=`<option value="${v.name}">${v.name} — ${v.character} (${v.gender})</option>`);
+$('channel').onchange=()=>{let v=CH[$('channel').value];[...$('voice').options].forEach(o=>{if(o.value.startsWith(v.split(' ')[0]))$('voice').value=o.value})};
+$('doc').onchange=e=>e.target.files[0].text().then(t=>$('script').value=t);
+['Unlimited minutes','No watermark','Color + 3D','Branding/logo','API','Captions','Chapters','Storyboard','Scene editing','9:16 Shorts','Flow Veo clips','All 30 Google voices'].forEach(c=>$('chips').innerHTML+=`<span class=chip>✓ ${c}</span>`);
+async function render(){$('status').textContent='Rendering...';
+ let r=await fetch('/api/render',{method:'POST',headers:{'Content-Type':'application/json'},
+ body:JSON.stringify({title:$('title').value,prompt:$('prompt').value,script:$('script').value,
+ style:$('style').value,kind:$('kind').value,channel:$('channel').value,voice:$('voice').value,aspect:$('aspect').value})});
+ let j=await r.json();let iv=setInterval(async()=>{let s=await(await fetch('/api/jobs')).json();
+  let job=s[j.job];$('status').textContent=job.status+(job.duration?` — ${job.duration}s, ${job.scenes} scenes`:'');
+  if(job.status=='done'){clearInterval(iv);$('player').src=job.final}
+  if(job.status=='failed'){clearInterval(iv);$('status').textContent='Failed: '+job.error}},3000)}
+fetch('/api/projects').then(r=>r.json()).then(p=>$('projects').innerHTML=p.map(x=>`<div>🎞 ${x}</div>`).join('')||'—').catch(()=>{});
+</script></body></html>
