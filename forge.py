@@ -67,7 +67,8 @@ def split_script(text, kind="explainer"):
     for i,s in enumerate(sents):
         words=s.split()
         title=" ".join(words[:6]).strip(" ,.;:").title()
-        kws=[w.strip(".,!?").lower() for w in words if len(w)>4][:4]
+        STOP=set("that this with from they them then than what when where which while about would there their these those into over under again most more much many".split())
+        kws=[w.strip(".,!?").lower() for w in words if len(w)>4 and w.strip(".,!?").lower() not in STOP][:4]
         scenes.append(dict(idx=i,narration=s,title=title,keywords=kws,
                            diagram=TEMPLATES.get(kind,TEMPLATES["explainer"])[min(i+1,99)%len(TEMPLATES.get(kind,TEMPLATES["explainer"]))] if i else "title"))
     return scenes
@@ -156,6 +157,7 @@ def render_scene(scene,style_name,W,H,progress,words_shown,total_words,video_tit
     # paper grid dots
     for x in range(60,W,90):
         for y in range(60,H-140,90): d.ellipse([x,y,x+4,y+4],fill=ink+(28,))
+    d.ellipse([-160,H-420,240,H-20],fill=acc2+(26,)); d.ellipse([W-260,-180,W+140,220],fill=acc+(22,))
     # header bar + scene number
     d.rectangle([0,0,W,14],fill=acc)
     d.text((W-70,44),f"{scene['idx']+1}",font=font(44),fill=acc,anchor="mm")
@@ -173,7 +175,8 @@ def render_scene(scene,style_name,W,H,progress,words_shown,total_words,video_tit
     cy=H//2+60; icon=pick_icon(scene)
     kws=scene["keywords"] or ["idea"]
     if diag=="title":
-        if p>0.35: draw_icon(d,W//2,cy+140,110,icon,ink,acc,wob,rng)
+        d.ellipse([W//2-210,cy-40,W//2+210,cy+380],fill=acc+(28,))
+        if p>0.35: draw_icon(d,W//2,cy+140,150,icon,ink,acc,wob,rng)
     elif diag in ("flow","timeline"):
         n=min(4,max(2,len(kws))); bw=(W-320)//n
         for i in range(n):

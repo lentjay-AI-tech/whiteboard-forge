@@ -1,12 +1,12 @@
 name: WhiteboardForge render
-on: {workflow_dispatch: {inputs: {title: {default: "Sample"}, prompt: {default: "Why compound interest wins"}, style: {default: whiteboard}, kind: {default: money}}}}
+on: {workflow_dispatch: {inputs: {title: {default: "Sample"}, prompt: {default: ""}, script: {default: ""}, style: {default: whiteboard}, kind: {default: money}, channel: {default: chronos-ledger}}}}
 jobs:
   render:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu
-      - run: pip install pillow piper-tts && python3 -m piper.download_voices en_US-lessac-medium
-      - run: python3 forge.py --title "${{inputs.title}}" --prompt "${{inputs.prompt}}" --style "${{inputs.style}}" --kind "${{inputs.kind}}"
+      - run: pip install pillow edge-tts
+      - run: python3 forge.py --title "${{inputs.title}}" --prompt "${{inputs.prompt}}" --script "${{inputs.script}}" --style "${{inputs.style}}" --kind "${{inputs.kind}}" --channel "${{inputs.channel}}"
       - uses: actions/upload-artifact@v4
-        with: {name: explainer, path: projects/**/final.mp4}
+        with: {name: explainer, path: projects/**}
