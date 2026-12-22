@@ -275,7 +275,7 @@ async def tts_scene(text,voice_name,out_mp3):
             subprocess.run(["ffmpeg","-y","-i",wav,"-codec:a","libmp3lame",str(out_mp3)],
                            check=True,capture_output=True)
             return f"piper:{Path(piper_model).stem} (mapped {voice_name})",None
-    if os.environ.get("WF_TRANSLATE_TTS"):
+    if True:  # translate TTS: edge-tts blocked on runner IPs 2026-12-21
         # free Google Translate TTS via curl (works through proxy; chunked)
         import urllib.parse
         chunks=[]; cur=""
@@ -406,7 +406,7 @@ def build(project):
     lst=outdir/"concat.txt"; lst.write_text("".join(f"file '{p.resolve()}'\n" for p in seg_files))
     final=outdir/"final.mp4"
     subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(lst),
-        "-af","loudnorm=I=-14:TP=-1:LRA=11","-c:v","copy","-c:a","aac",str(final)],
+        "-af","loudnorm=I=-14:TP=-1.5:LRA=11,alimiter=limit=0.89","-c:v","copy","-c:a","aac",str(final)],
         check=True,capture_output=True)
     # chapters + captions srt + flow prompts + storyboard
     t=0; chapters=[]; srt=[]
