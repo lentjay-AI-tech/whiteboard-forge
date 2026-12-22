@@ -67,7 +67,7 @@ def split_script(text, kind="explainer"):
     for i,s in enumerate(sents):
         words=s.split()
         title=" ".join(words[:6]).strip(" ,.;:").title()
-        STOP=set("that this with from they them then than what when where which while about would there their these those into over under again most more much many".split())
+        STOP=set("that this with from they them then than what when where which while about would there their these those into over under again most more much many means start starts heavy quietly single every really actually just like gets make makes take takes look looks come comes goes going".split())
         kws=[w.strip(".,!?").lower() for w in words if len(w)>4 and w.strip(".,!?").lower() not in STOP][:4]
         scenes.append(dict(idx=i,narration=s,title=title,keywords=kws,
                            diagram=TEMPLATES.get(kind,TEMPLATES["explainer"])[min(i+1,99)%len(TEMPLATES.get(kind,TEMPLATES["explainer"]))] if i else "title"))
@@ -183,19 +183,19 @@ def render_scene(scene,style_name,W,H,progress,words_shown,total_words,video_tit
             if p < 0.25+i*0.18: break
             x=160+i*bw; fill=(acc2+(60,)) if st["fill"] else None
             if st.get("iso"): d.polygon([(x+18,cy-90),(x+bw-70+18,cy-90),(x+bw-70,cy-64),(x,cy-64)],fill=acc2+(120,))
-            wob_box(d,[x,cy-64,x+bw-88,cy+96],ink,6,wob,fill,rng)
-            draw_icon(d,x+(bw-88)//2,cy-6,42,icon if i==0 else "star",ink,acc,wob,rng)
+            wob_box(d,[x,cy-130,x+bw-88,cy+150],ink,6,wob,fill,rng)
+            draw_icon(d,x+(bw-88)//2,cy-20,64,icon if i==0 else "star",ink,acc,wob,rng)
             lbl=(kws[i] if i<len(kws) else f"step {i+1}").title()
-            d.text((x+(bw-88)//2,cy+62),lbl[:14],font=font(32),fill=ink,anchor="mm")
+            d.text((x+(bw-88)//2,cy+92),lbl[:14],font=font(38),fill=ink,anchor="mm")
             if i<n-1 and p>0.4+i*0.18: arrow(d,(x+bw-80,cy+16),(x+bw-8,cy+16),acc,7,wob,rng)
     elif diag=="list":
         items=[w.title() for w in kws[:4]] or ["Key point"]
         for i,it in enumerate(items):
             if p<0.25+i*0.18: break
-            y=cy-150+i*105
+            y=cy-190+i*130
             d.ellipse([300,y-34,368,y+34],outline=acc,width=6)
             d.text((334,y),str(i+1),font=font(40),fill=acc,anchor="mm")
-            d.text((410,y),it,font=font(46),fill=ink,anchor="lm")
+            d.text((410,y),it,font=font(56),fill=ink,anchor="lm")
             wob_line(d,(410,y+42),(410+min(700,120+len(it)*26)*p,y+42),acc2,5,wob,rng)
     elif diag=="compare":
         for i,(lbl,col) in enumerate([(kws[0].title() if kws else "Before",acc),
