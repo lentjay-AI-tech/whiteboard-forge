@@ -70,7 +70,7 @@ def split_script(text, kind="explainer"):
         STOP=set("that this with from they them then than what when where which while about would there their these those into over under again most more much many means start starts heavy quietly single every really actually just like gets make makes take takes look looks come comes goes going".split())
         kws=[w.strip(".,!?").lower() for w in words if len(w)>4 and w.strip(".,!?").lower() not in STOP][:4]
         scenes.append(dict(idx=i,narration=s,title=title,keywords=kws,
-                           diagram=TEMPLATES.get(kind,TEMPLATES["explainer"])[min(i+1,99)%len(TEMPLATES.get(kind,TEMPLATES["explainer"]))] if i else "title"))
+                           diagram=(TEMPLATES.get(kind,TEMPLATES["explainer"])[1+(i%(len(TEMPLATES.get(kind,TEMPLATES["explainer"]))-1))] if i else "title")))
     return scenes
 
 def wob_line(d,p1,p2,ink,w=5,wob=2.0,rng=None):
