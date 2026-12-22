@@ -340,7 +340,7 @@ def make_thumbnail(lines,W,H):
     img=Image.new("RGB",(W,H),(18,16,28)); d=ImageDraw.Draw(img,"RGBA")
     for y in range(H): d.line([(0,y),(W,y)],fill=(18+int(30*y/H),16,28+int(40*(1-y/H))))
     d.ellipse([W-620,-260,W+220,580],fill=(255,190,40,42)); d.ellipse([-300,H-420,420,H+240],fill=(200,40,40,38))
-    y=120
+    y=max(60,(720-sum(190 if i==0 else 150 for i in range(len(lines))))//2)
     for i,ln in enumerate(lines):
         col=(255,200,40) if i==0 else (255,255,255) if i==1 else (255,70,60)
         sz=210 if i==0 else 150 if i==1 else 96
@@ -406,7 +406,7 @@ def build(project):
     lst=outdir/"concat.txt"; lst.write_text("".join(f"file '{p.resolve()}'\n" for p in seg_files))
     final=outdir/"final.mp4"
     subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(lst),
-        "-af","loudnorm=I=-14:TP=-1.5:LRA=11,alimiter=limit=0.89","-c:v","copy","-c:a","aac",str(final)],
+        "-af","loudnorm=I=-14:TP=-2:LRA=11,alimiter=limit=0.7,alimiter=limit=0.89","-c:v","copy","-c:a","aac",str(final)],
         check=True,capture_output=True)
     # chapters + captions srt + flow prompts + storyboard
     t=0; chapters=[]; srt=[]
