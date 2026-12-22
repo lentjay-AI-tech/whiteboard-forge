@@ -1,0 +1,16 @@
+name: Footage splice
+on: workflow_dispatch
+jobs:
+  splice:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+      - run: cd footage-job && python3 splice_gh.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-footage
+          path: |
+            footage-job/out/wis-plagues-final-footage.mp4
+            footage-job/out/wis-babylon-final-footage.mp4
+            footage-job/out/*-footage-ledger.json
