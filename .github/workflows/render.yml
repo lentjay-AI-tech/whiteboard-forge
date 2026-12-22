@@ -1,12 +1,20 @@
 name: WhiteboardForge render
-on: {workflow_dispatch: {inputs: {title: {default: "Sample"}, prompt: {default: ""}, script: {default: ""}, style: {default: whiteboard}, kind: {default: money}, channel: {default: chronos-ledger}}}}
+on: {workflow_dispatch: {inputs: {project: {default: ""}, title: {default: "Sample"}, prompt: {default: ""}, script: {default: ""}, style: {default: whiteboard}, kind: {default: money}, channel: {default: chronos-ledger}}}}
 jobs:
   render:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu
-      - run: pip install pillow edge-tts
-      - run: python3 forge.py --title "${{inputs.title}}" --prompt "${{inputs.prompt}}" --script "${{inputs.script}}" --style "${{inputs.style}}" --kind "${{inputs.kind}}" --channel "${{inputs.channel}}"
+      - run: pip install pillow edge-tts yt-dlp
+      - run: |
+          if [ -n "${{inputs.project}}" ]; then python3 forge.py --project "projects-src/${{inputs.project}}.json";
+          else python3 forge.py --title "${{inputs.title}}" --prompt "${{inputs.prompt}}" --script "${{inputs.script}}" --style "${{inputs.style}}" --kind "${{inputs.kind}}" --channel "${{inputs.channel}}"; fi
       - uses: actions/upload-artifact@v4
-        with: {name: explainer, path: projects/**}
+        with:
+          name: explainer-${{inputs.project}}
+          path: |
+            projects/**
+            !projects/**/src-*.mp4
+            !projects/**/scenes/*.mp4
