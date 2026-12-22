@@ -310,6 +310,46 @@ def dur(path):
                      capture_output=True,text=True)
     return float(r.stdout.strip())
 
+def fetch_footage(url,outdir):
+    """Download fair-use source once (yt-dlp on runner). Returns path or None."""
+    import hashlib
+    out=outdir/f"src-{hashlib.md5(url.encode()).hexdigest()[:8]}.mp4"
+    if out.exists() and out.stat().st_size>100000: return out
+    r=subprocess.run([sys.executable,"-m","yt_dlp","-f","bv*[height<=720]+ba/b[height<=720]/b",
+        "--merge-output-format","mp4","-o",str(out),url],capture_output=True,text=True,timeout=600)
+    if out.exists() and out.stat().st_size>100000: return out
+    print(f"footage fetch FAIL {url}: {r.stderr[-300:]}",file=sys.stderr); return None
+
+def footage_segment(src,start,d,mp3,raw,W,H,caption,credit):
+    """Cue-clipped muted fair-use clip + our narration, caption bar + credit."""
+    cap=caption.replace("'","").replace(":","\:")[:110]
+    cred=credit.replace("'","").replace(":","\:")
+    vf=(f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps=24,"
+        f"drawbox=x=90:y={H-150}:w={W-180}:h=110:color=black@0.72:t=fill,"
+        f"drawtext=fontfile={FONT_B}:text='{cap}':fontsize=40:fontcolor=white:x=(w-text_w)/2:y={H-128},"
+        f"drawtext=fontfile={FONT_R}:text='{cred}':fontsize=26:fontcolor=white@0.85:x=24:y=20")
+    r=subprocess.run(["ffmpeg","-y","-ss",str(start),"-t",f"{d:.3f}","-i",str(src),"-i",str(mp3),
+        "-filter:v",vf,"-filter:a","apad=pad_dur=0.45","-map","0:v","-map","1:a",
+        "-c:v","libx264","-pix_fmt","yuv420p","-crf","19","-preset","veryfast","-c:a","aac",
+        "-t",f"{d:.3f}",str(raw)],capture_output=True,text=True)
+    return r.returncode==0 and Path(raw).exists()
+
+def make_thumbnail(lines,W,H):
+    img=Image.new("RGB",(W,H),(18,16,28)); d=ImageDraw.Draw(img,"RGBA")
+    for y in range(H): d.line([(0,y),(W,y)],fill=(18+int(30*y/H),16,28+int(40*(1-y/H))))
+    d.ellipse([W-620,-260,W+220,580],fill=(255,190,40,42)); d.ellipse([-300,H-420,420,H+240],fill=(200,40,40,38))
+    y=120
+    for i,ln in enumerate(lines):
+        col=(255,200,40) if i==0 else (255,255,255) if i==1 else (255,70,60)
+        sz=210 if i==0 else 150 if i==1 else 96
+        while d.textlength(ln,font=font(sz))>W-160 and sz>40: sz-=8
+        d.text((84,y),ln,font=font(sz),fill=(0,0,0),stroke_width=10,stroke_fill=(0,0,0))
+        d.text((80,y-4),ln,font=font(sz),fill=col,stroke_width=3,stroke_fill=(0,0,0))
+        y+=sz+46
+    d.rectangle([0,H-26,W,H],fill=(255,200,40))
+    return img
+
+
 def build(project):
     W,H=(1080,1920) if project.get("aspect")=="9:16" else (1920,1080)
     fps=24; style=project.get("style","whiteboard"); kind=project.get("kind","explainer")
@@ -321,6 +361,7 @@ def build(project):
     for s in project.get("scene_edits",[]):  # editing controls: override title/diagram/narration
         if s["idx"]<len(scenes): scenes[s["idx"]].update({k:v for k,v in s.items() if k!="idx"})
     outdir=ROOT/"projects"/project["slug"]; (outdir/"scenes").mkdir(parents=True,exist_ok=True)
+    foot={f["scene"]:f for f in project.get("footage",[])}; foot_src={}
     seg_files=[]; manifest={"title":project["title"],"style":style,"kind":kind,"voice":voice,
         "google_video_option":"Flow Veo 3.1 Lite / Gemini Omni Flash (free 50 credits/day) — scene prompts in flow_prompts.txt",
         "scenes":[]}
@@ -336,6 +377,15 @@ def build(project):
             if words: return sum(1 for off,_,_ in words if off<=t)
             return min(nwords,int(t/max(d-0.45,0.1)*nwords)+1)
         raw=outdir/"scenes"/f"s{sc['idx']:02d}.mp4"
+        if sc["idx"] in foot:
+            f=foot[sc["idx"]]
+            if f["url"] not in foot_src: foot_src[f["url"]]=fetch_footage(f["url"],outdir)
+            src=foot_src[f["url"]]
+            if src and footage_segment(src,f.get("start",0),d,mp3,raw,W,H,sc["narration"],f.get("credit","Fair-use footage, credited")):
+                seg_files.append(raw); manifest["scenes"].append({**sc,"duration":round(d,2),"tts_engine":engine,"footage":f})
+                flow.append(f"Scene {sc['idx']+1}: fair-use clip {f['url']} @{f.get('start',0)}s, our narration. {sc['narration']}")
+                print(f"scene {sc['idx']+1}/{len(scenes)} {d:.1f}s FOOTAGE {engine}"); continue
+            print(f"scene {sc['idx']+1} footage fallback to whiteboard",file=sys.stderr)
         ff=subprocess.Popen(["ffmpeg","-y","-f","rawvideo","-pix_fmt","rgb24","-s",f"{W}x{H}",
             "-r",str(fps),"-i","-","-i",str(mp3),"-filter:a","apad=pad_dur=0.45",
             "-c:v","libx264","-pix_fmt","yuv420p","-crf","19","-preset","veryfast",
@@ -370,20 +420,22 @@ def build(project):
     manifest["duration"]=round(t,2); manifest["final"]=str(final)
     (outdir/"storyboard.json").write_text(json.dumps(manifest,indent=1))
     # thumbnail: title scene frame
-    thumb=render_scene(scenes[0],style,W,H,1.0,0,1,project["title"])
+    thumb=make_thumbnail(project["thumb_lines"],W,H) if project.get("thumb_lines") else render_scene(scenes[0],style,W,H,1.0,0,1,project["title"])
     thumb.save(outdir/"thumbnail.jpg",quality=92)
     print(json.dumps({"final":str(final),"duration":manifest["duration"],"scenes":len(scenes)}))
     return manifest
 
 if __name__=="__main__":
     ap=argparse.ArgumentParser()
-    ap.add_argument("--title",required=True); ap.add_argument("--script")
+    ap.add_argument("--title"); ap.add_argument("--project"); ap.add_argument("--script")
     ap.add_argument("--prompt"); ap.add_argument("--doc")
     ap.add_argument("--style",default="whiteboard",choices=list(STYLES))
     ap.add_argument("--kind",default="explainer",choices=list(TEMPLATES))
     ap.add_argument("--voice"); ap.add_argument("--channel",default="default")
     ap.add_argument("--aspect",default="16:9"); ap.add_argument("--slug")
     a=ap.parse_args()
+    if a.project:
+        build(json.loads(Path(a.project).read_text())); raise SystemExit
     script=a.script or (Path(a.doc).read_text() if a.doc else None)
     if not script and a.prompt:  # prompt -> script scaffold (LLM seat can replace via --script)
         script=(f"{a.prompt}. Here is the simple idea most people miss. "
