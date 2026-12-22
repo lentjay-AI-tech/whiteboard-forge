@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+"""WhiteboardForge — clean-room Golpo-style explainer engine. Free/self-hosted.
+Prompt/doc/script -> storyboard -> narrated animated explainer (draw-on visuals,
+word-synced captions, -14 LUFS). No Golpo code/assets; original implementation.
+Styles: whiteboard, canvas, 2d, 3d, chalkboard, infographic, stickman, documentary.
+Voices: full Google Gemini TTS 30-voice catalog (Algenib etc) + channel presets;
+rendered via Gemini 3.8 Flash TTS if GEMINI_API_KEY set, else free edge-tts mapped voice.
+Google video option: Flow Veo 3.1 Lite / Gemini Omni Flash (free 50 credits/day)
+scene-clip prompts exported for pipeline Flow seats.
+"""
+import argparse, asyncio, json, math, os, random, re, subprocess, sys, textwrap
+from pathlib import Path
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
+
+ROOT = Path(__file__).parent
+GOOGLE_VOICES = [  # name, character, gender, free fallback edge voice
+ ("Zephyr","Bright","F","en-US-AriaNeural"),("Puck","Upbeat","M","en-US-GuyNeural"),
+ ("Charon","Informative","M","en-US-ChristopherNeural"),("Kore","Firm","F","en-US-JennyNeural"),
+ ("Fenrir","Excitable","M","en-US-EricNeural"),("Leda","Youthful","F","en-US-AnaNeural"),
+ ("Orus","Firm","M","en-US-RogerNeural"),("Aoede","Breezy","F","en-US-MichelleNeural"),
+ ("Callirrhoe","Easy-going","F","en-US-SaraNeural"),("Autonoe","Bright","F","en-GB-SoniaNeural"),
+ ("Enceladus","Breathy","M","en-US-SteffanNeural"),("Iapetus","Clear","M","en-GB-RyanNeural"),
+ ("Umbriel","Easy-going","M","en-AU-WilliamNeural"),("Algieba","Smooth","M","en-US-DavisNeural"),
+ ("Despina","Smooth","F","en-US-AmberNeural"),("Erinome","Clear","F","en-GB-LibbyNeural"),
+ ("Algenib","Gravelly","M","en-US-ChristopherNeural"),("Rasalgethi","Informative","M","en-US-BrianNeural"),
+ ("Laomedeia","Upbeat","F","en-AU-NatashaNeural"),("Achernar","Soft","F","en-US-AshleyNeural"),
+ ("Alnilam","Firm","M","en-US-AndrewNeural"),("Schedar","Even","M","en-CA-LiamNeural"),
+ ("Gacrux","Mature","F","en-US-ElizabethNeural"),("Pulcherrima","Forward","F","en-US-CoraNeural"),
+ ("Achird","Friendly","M","en-US-BrandonNeural"),("Zubenelgenubi","Casual","M","en-US-JasonNeural"),
+ ("Vindemiatrix","Gentle","F","en-US-EmmaNeural"),("Sadachbia","Lively","M","en-IE-ConnorNeural"),
+ ("Sadaltager","Knowledgeable","M","en-GB-ThomasNeural"),("Sulafat","Warm","F","en-US-NancyNeural")]
+CHANNEL_VOICES = {  # our channels -> voice preset
+ "chronos-ledger":"Algenib","under-10-minute-money":"Reginald (deep English male)",
+ "under-10-minute-truths":"Charon","closed-for-business":"Orus","ai-automation":"Puck",
+ "stoic-sovereign-composite":"Sadaltager","written-in-scripture":"Gacrux",
+ "revelation-show":"Algenib","rabbit-hole-radio":"Fenrir","sadie-on-a-budget":"Sulafat",
+ "atlas-files":"Rasalgethi","grid-down-protocol":"Fenrir","default":"Kore"}
+STYLES = {
+ "whiteboard": dict(bg=(252,252,248),ink=(25,25,30),accent=(200,40,40),accent2=(30,90,200),wobble=2.2,fill=False),
+ "canvas":     dict(bg=(250,246,235),ink=(35,35,45),accent=(230,120,30),accent2=(20,150,140),wobble=1.2,fill=True),
+ "2d":         dict(bg=(240,248,255),ink=(20,30,60),accent=(255,90,90),accent2=(60,170,255),wobble=0,fill=True),
+ "3d":         dict(bg=(235,240,250),ink=(25,35,70),accent=(120,80,255),accent2=(0,190,200),wobble=0,fill=True,iso=True),
+ "chalkboard": dict(bg=(38,70,58),ink=(245,245,240),accent=(255,220,90),accent2=(160,230,255),wobble=2.6,fill=False),
+ "infographic":dict(bg=(255,255,255),ink=(15,20,35),accent=(0,170,120),accent2=(255,160,0),wobble=0,fill=True),
+ "stickman":   dict(bg=(255,255,252),ink=(20,20,20),accent=(220,50,50),accent2=(50,120,220),wobble=3.0,fill=False,stick=True),
+ "documentary":dict(bg=(242,238,230),ink=(40,35,30),accent=(160,60,40),accent2=(90,110,90),wobble=0.6,fill=True)}
+TEMPLATES = {  # video kind -> scene diagram rotation + hook pattern
+ "explainer":["title","flow","list","compare","stat","cycle","recap"],
+ "money":["title","stat","compare","flow","list","recap"],
+ "history":["title","timeline","flow","compare","recap"],
+ "bible":["title","timeline","list","flow","recap"],
+ "stoic":["title","list","compare","cycle","recap"],
+ "news":["title","stat","flow","compare","recap"],
+ "business":["title","flow","stat","compare","list","recap"],
+ "shorts":["title","stat","list","recap"],
+ "podcast":["title","list","compare","recap"],
+ "product":["title","list","compare","stat","recap"]}
+FONT_B="/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+FONT_R="/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+def font(sz,bold=True): return ImageFont.truetype(FONT_B if bold else FONT_R,sz)
+
+def split_script(text, kind="explainer"):
+    text=re.sub(r"\s+"," ",text.strip())
+    sents=[s.strip() for s in re.split(r"(?<=[.!?])\s+",text) if len(s.split())>=3]
+    if not sents: sents=[text]
+    scenes=[]
+    for i,s in enumerate(sents):
+        words=s.split()
+        title=" ".join(words[:6]).strip(" ,.;:").title()
+        kws=[w.strip(".,!?").lower() for w in words if len(w)>4][:4]
+        scenes.append(dict(idx=i,narration=s,title=title,keywords=kws,
+                           diagram=TEMPLATES.get(kind,TEMPLATES["explainer"])[min(i+1,99)%len(TEMPLATES.get(kind,TEMPLATES["explainer"]))] if i else "title"))
+    return scenes
+
+def wob_line(d,p1,p2,ink,w=5,wob=2.0,rng=None):
+    rng=rng or random
+    pts=[]
+    for t in [i/12 for i in range(13)]:
+        x=p1[0]+(p2[0]-p1[0])*t+(rng.uniform(-wob,wob) if 0<t<1 else 0)
+        y=p1[1]+(p2[1]-p1[1])*t+(rng.uniform(-wob,wob) if 0<t<1 else 0)
+        pts.append((x,y))
+    d.line(pts,fill=ink,width=w,joint="curve")
+
+def wob_box(d,box,ink,w=5,wob=2.0,fill=None,rng=None):
+    x0,y0,x1,y1=box
+    if fill: d.rounded_rectangle(box,radius=22,fill=fill)
+    for a,b in [((x0,y0),(x1,y0)),((x1,y0),(x1,y1)),((x1,y1),(x0,y1)),((x0,y1),(x0,y0))]:
+        wob_line(d,a,b,ink,w,wob,rng)
+
+def arrow(d,p1,p2,ink,w=6,wob=2.0,rng=None):
+    wob_line(d,p1,p2,ink,w,wob,rng)
+    ang=math.atan2(p2[1]-p1[1],p2[0]-p1[0])
+    for da in (2.6,-2.6):
+        d.line([p2,(p2[0]+34*math.cos(ang+da),p2[1]+34*math.sin(ang+da))],fill=ink,width=w)
+
+def wrap(d,text,f,maxw):
+    lines=[]
+    for para in text.split("\n"):
+        cur=""
+        for w in para.split():
+            t=(cur+" "+w).strip()
+            if d.textlength(t,font=f)<=maxw: cur=t
+            else: lines.append(cur); cur=w
+        if cur: lines.append(cur)
+    return lines
+
+def draw_icon(d,cx,cy,r,kind,ink,acc,wob,rng):
+    if kind=="money":
+        d.ellipse([cx-r,cy-r,cx+r,cy+r],outline=ink,width=6)
+        d.text((cx,cy),"$",font=font(int(r*1.2)),fill=acc,anchor="mm")
+    elif kind=="chart":
+        for i,h in enumerate([.4,.65,.9]):
+            x=cx-r+i*r*0.8; wob_box(d,[x,cy+r-h*2*r,x+r*.55,cy+r],ink,5,wob,acc if i==2 else None,rng)
+        arrow(d,(cx-r,cy+r*.2),(cx+r,cy-r),acc,6,wob,rng)
+    elif kind=="clock":
+        d.ellipse([cx-r,cy-r,cx+r,cy+r],outline=ink,width=6)
+        wob_line(d,(cx,cy),(cx,cy-r*.65),ink,6,wob,rng); wob_line(d,(cx,cy),(cx+r*.5,cy+r*.25),acc,6,wob,rng)
+    elif kind=="book":
+        wob_box(d,[cx-r,cy-r*.75,cx+r,cy+r*.75],ink,6,wob,None,rng)
+        wob_line(d,(cx,cy-r*.75),(cx,cy+r*.75),ink,5,wob,rng)
+    elif kind=="people":
+        for dx in (-r*.55,r*.55):
+            d.ellipse([cx+dx-r*.32,cy-r,cx+dx+r*.32,cy-r*.36],outline=ink,width=6)
+            d.arc([cx+dx-r*.55,cy-r*.2,cx+dx+r*.55,cy+r],180,360,fill=ink,width=6)
+    elif kind=="shield":
+        pts=[(cx,cy-r),(cx+r*.8,cy-r*.55),(cx+r*.8,cy+r*.3),(cx,cy+r),(cx-r*.8,cy+r*.3),(cx-r*.8,cy-r*.55)]
+        d.polygon(pts,outline=ink,width=6); d.line([(cx-r*.35,cy),(cx-r*.05,cy+r*.35),(cx+r*.45,cy-r*.4)],fill=acc,width=8)
+    elif kind=="bulb":
+        d.ellipse([cx-r*.7,cy-r,cx+r*.7,cy+r*.4],outline=ink,width=6)
+        for a in range(0,360,45):
+            x1,y1=cx+math.cos(math.radians(a))*r*.95,cy-r*.3+math.sin(math.radians(a))*r*.95
+            x2,y2=cx+math.cos(math.radians(a))*r*1.2,cy-r*.3+math.sin(math.radians(a))*r*1.2
+            wob_line(d,(x1,y1),(x2,y2),acc,5,wob,rng)
+        wob_box(d,[cx-r*.3,cy+r*.45,cx+r*.3,cy+r*.85],ink,5,wob,None,rng)
+    else:  # star / idea
+        pts=[]
+        for i in range(10):
+            a=-math.pi/2+i*math.pi/5; rr=r if i%2==0 else r*.45
+            pts.append((cx+rr*math.cos(a),cy+rr*math.sin(a)))
+        d.polygon(pts,outline=ink,width=6)
+
+ICON_MAP=[("money|dollar|price|cost|pay|bank|market|stock|invest","money"),
+ ("grow|rise|chart|percent|rate|gain|crash|fall","chart"),("time|year|day|history|when|first|then","clock"),
+ ("book|story|bible|read|learn|teach","book"),("people|man|woman|family|team|they|we","people"),
+ ("safe|protect|risk|guard|rule|law","shield"),("idea|think|mind|know|why|how","bulb")]
+def pick_icon(scene):
+    t=(scene["narration"]+" "+" ".join(scene["keywords"])).lower()
+    for pat,k in ICON_MAP:
+        if re.search(pat,t): return k
+    return "star"
+
+def render_scene(scene,style_name,W,H,progress,words_shown,total_words,video_title):
+    st=STYLES[style_name]; rng=random.Random(scene["idx"]*77+3)
+    img=Image.new("RGB",(W,H),st["bg"]); d=ImageDraw.Draw(img,"RGBA")
+    ink,acc,acc2,wob=st["ink"],st["accent"],st["accent2"],st["wobble"]
+    # paper grid dots
+    for x in range(60,W,90):
+        for y in range(60,H-140,90): d.ellipse([x,y,x+4,y+4],fill=ink+(28,))
+    # header bar + scene number
+    d.rectangle([0,0,W,14],fill=acc)
+    d.text((W-70,44),f"{scene['idx']+1}",font=font(44),fill=acc,anchor="mm")
+    d.ellipse([W-112,8,W-28,92],outline=acc,width=5)
+    diag=scene["diagram"]; p=min(1.0,progress*1.6)  # draw-on completes early, hold rest
+    title_lines=wrap(d,scene["title"] if diag!="title" else video_title,font(64 if diag=="title" else 54),W-260)
+    ty=120 if diag!="title" else H//2-260
+    for i,ln in enumerate(title_lines[:3]):
+        if p> i*0.18:
+            d.text((W//2,ty+i*72),ln,font=font(64 if diag=="title" else 54),fill=ink,anchor="mm")
+    # underline draw-on
+    if title_lines:
+        uw=min(W-400,max(d.textlength(l,font=font(54)) for l in title_lines)+40)
+        wob_line(d,(W//2-uw/2*p,ty+len(title_lines[:3])*72-6),(W//2+uw/2*p,ty+len(title_lines[:3])*72-6),acc,7,wob,rng)
+    cy=H//2+60; icon=pick_icon(scene)
+    kws=scene["keywords"] or ["idea"]
+    if diag=="title":
+        if p>0.35: draw_icon(d,W//2,cy+140,110,icon,ink,acc,wob,rng)
+    elif diag in ("flow","timeline"):
+        n=min(4,max(2,len(kws))); bw=(W-320)//n
+        for i in range(n):
+            if p < 0.25+i*0.18: break
+            x=160+i*bw; fill=(acc2+(60,)) if st["fill"] else None
+            if st.get("iso"): d.polygon([(x+18,cy-90),(x+bw-70+18,cy-90),(x+bw-70,cy-64),(x,cy-64)],fill=acc2+(120,))
+            wob_box(d,[x,cy-64,x+bw-88,cy+96],ink,6,wob,fill,rng)
+            draw_icon(d,x+(bw-88)//2,cy-6,42,icon if i==0 else "star",ink,acc,wob,rng)
+            lbl=(kws[i] if i<len(kws) else f"step {i+1}").title()
+            d.text((x+(bw-88)//2,cy+62),lbl[:14],font=font(32),fill=ink,anchor="mm")
+            if i<n-1 and p>0.4+i*0.18: arrow(d,(x+bw-80,cy+16),(x+bw-8,cy+16),acc,7,wob,rng)
+    elif diag=="list":
+        items=[w.title() for w in kws[:4]] or ["Key point"]
+        for i,it in enumerate(items):
+            if p<0.25+i*0.18: break
+            y=cy-150+i*105
+            d.ellipse([300,y-34,368,y+34],outline=acc,width=6)
+            d.text((334,y),str(i+1),font=font(40),fill=acc,anchor="mm")
+            d.text((410,y),it,font=font(46),fill=ink,anchor="lm")
+            wob_line(d,(410,y+42),(410+min(700,120+len(it)*26)*p,y+42),acc2,5,wob,rng)
+    elif diag=="compare":
+        for i,(lbl,col) in enumerate([(kws[0].title() if kws else "Before",acc),
+                                      (kws[1].title() if len(kws)>1 else "After",acc2)]):
+            if p<0.25+i*0.3: break
+            x=240+i*(W//2-160)
+            wob_box(d,[x,cy-170,x+W//2-320,cy+150],ink,6,wob,(col+(45,)) if st["fill"] else None,rng)
+            draw_icon(d,x+(W//2-320)//2,cy-40,70,icon if i==0 else "chart",ink,col,wob,rng)
+            d.text((x+(W//2-320)//2,cy+92),lbl[:18],font=font(42),fill=ink,anchor="mm")
+        if p>0.6: d.text((W//2,cy),"VS",font=font(56),fill=acc,anchor="mm")
+    elif diag=="stat":
+        nums=re.findall(r"\d[\d,.]*%?",scene["narration"])
+        big=nums[0] if nums else f"{len(scene['narration'].split())}"
+        if p>0.3:
+            d.text((W//2-260,cy),big,font=font(190),fill=acc,anchor="mm")
+            draw_icon(d,W//2+330,cy,110,"chart",ink,acc2,wob,rng)
+            d.text((W//2,cy+190),(kws[0].title() if kws else "Key number"),font=font(44),fill=ink,anchor="mm")
+    elif diag=="cycle":
+        n=4
+        for i in range(n):
+            if p<0.25+i*0.18: break
+            a=-math.pi/2+i*math.pi/2; x,y=W//2+330*math.cos(a),cy+210*math.sin(a)
+            d.ellipse([x-95,y-95,x+95,y+95],outline=ink,width=6)
+            draw_icon(d,x,y-18,40,icon if i==0 else "star",ink,acc,wob,rng)
+            d.text((x,y+52),(kws[i].title() if i<len(kws) else str(i+1))[:12],font=font(30),fill=ink,anchor="mm")
+            a2=a+math.pi/2; arrow(d,(W//2+330*math.cos(a+0.5),cy+210*math.sin(a+0.5)),
+                                   (W//2+330*math.cos(a2-0.5),cy+210*math.sin(a2-0.5)),acc,6,wob,rng)
+    else:  # recap
+        if p>0.3: draw_icon(d,W//2,cy-60,120,"shield",ink,acc,wob,rng)
+        d.text((W//2,cy+150),"Remember this",font=font(52),fill=ink,anchor="mm")
+    if st.get("stick"):
+        sx,sy=170,H-330
+        d.ellipse([sx-42,sy-150,sx+42,sy-66],outline=ink,width=7)
+        wob_line(d,(sx,sy-66),(sx,sy+60),ink,7,wob,rng)
+        wob_line(d,(sx,sy-30),(sx+95,sy-95),ink,7,wob,rng)  # pointing arm
+        wob_line(d,(sx,sy-30),(sx-70,sy+25),ink,7,wob,rng)
+        wob_line(d,(sx,sy+60),(sx-65,sy+150),ink,7,wob,rng)
+        wob_line(d,(sx,sy+60),(sx+65,sy+150),ink,7,wob,rng)
+    # captions: words populate as spoken, 1 line bottom size ~60 (scaled)
+    cap=" ".join(scene["narration"].split()[:words_shown])
+    if cap:
+        cf=font(46); lines=wrap(d,cap,cf,W-240)[-2:]
+        bh=len(lines)*58+26
+        d.rounded_rectangle([90,H-bh-36,W-90,H-36],radius=18,fill=(0,0,0,185))
+        for i,ln in enumerate(lines):
+            d.text((W//2,H-bh-36+16+i*58),ln,font=cf,fill=(255,255,255),anchor="ma")
+    return img
+
+async def tts_scene(text,voice_name,out_mp3):
+    """Gemini 3.8 Flash TTS if key, else free edge-tts mapped voice. Returns word timings."""
+    key=os.environ.get("GEMINI_API_KEY")
+    timings=None
+    if key and voice_name in [v[0] for v in GOOGLE_VOICES]:
+        import urllib.request, base64
+        body=json.dumps({"contents":[{"parts":[{"text":text}]}],
+          "generationConfig":{"responseModalities":["AUDIO"],"speechConfig":
+            {"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":voice_name}}}}}).encode()
+        req=urllib.request.Request(
+          "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent",
+          data=body,headers={"Content-Type":"application/json","x-goog-api-key":key})
+        try:
+            r=json.load(urllib.request.urlopen(req,timeout=120))
+            pcm=base64.b64decode(r["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
+            raw=str(out_mp3)+".pcm"; Path(raw).write_bytes(pcm)
+            subprocess.run(["ffmpeg","-y","-f","s16le","-ar","24000","-ac","1","-i",raw,
+                            "-codec:a","libmp3lame",str(out_mp3)],check=True,capture_output=True)
+            return "gemini-3.8-flash-tts",None
+        except Exception as e:
+            print(f"Gemini TTS fallback ({e})",file=sys.stderr)
+    # free local Piper voice (never stops, $0) — mapped pitch per Google voice gender
+    piper_model=os.environ.get("PIPER_MODEL","/tmp/piper-voices/en_US-lessac-medium.onnx")
+    if Path(piper_model).exists():
+        wav=str(out_mp3)+".wav"
+        r=subprocess.run([sys.executable,"-m","piper","-m",piper_model,"-f",wav],
+                         input=text.encode(),capture_output=True)
+        if r.returncode==0 and Path(wav).exists():
+            subprocess.run(["ffmpeg","-y","-i",wav,"-codec:a","libmp3lame",str(out_mp3)],
+                           check=True,capture_output=True)
+            return f"piper:{Path(piper_model).stem} (mapped {voice_name})",None
+    # free Google Translate TTS via curl (works through proxy; chunked)
+    import urllib.parse
+    chunks=[]; cur=""
+    for w in text.split():
+        if len(cur)+len(w)>170: chunks.append(cur); cur=w
+        else: cur=(cur+" "+w).strip()
+    if cur: chunks.append(cur)
+    parts=[]
+    for i,c in enumerate(chunks):
+        pf=f"{out_mp3}.part{i}.mp3"
+        url="https://translate.google.com/translate_tts?ie=UTF-8&tl=en&client=tw-ob&q="+urllib.parse.quote(c)
+        r=subprocess.run(["curl","-s",url,"-A","Mozilla/5.0","-o",pf],capture_output=True)
+        if Path(pf).exists() and Path(pf).stat().st_size>2000: parts.append(pf)
+    if parts:
+        lst=f"{out_mp3}.list"; Path(lst).write_text("".join(f"file '{Path(p).resolve()}'\n" for p in parts))
+        subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",lst,"-codec:a","libmp3lame",str(out_mp3)],
+                       check=True,capture_output=True)
+        return f"google-translate-tts (mapped {voice_name})",None
+    import edge_tts
+    edge=next((v[3] for v in GOOGLE_VOICES if v[0]==voice_name),"en-US-ChristopherNeural")
+    if voice_name.startswith("Reginald"): edge="en-GB-RyanNeural"
+    comm=edge_tts.Communicate(text,edge)
+    words=[]
+    with open(out_mp3,"wb") as f:
+        async for chunk in comm.stream():
+            if chunk["type"]=="audio": f.write(chunk["data"])
+            elif chunk["type"]=="WordBoundary":
+                words.append((chunk["offset"]/1e7,chunk["duration"]/1e7,chunk["text"]))
+    return f"edge-tts:{edge}",words
+
+def dur(path):
+    r=subprocess.run(["ffprobe","-v","quiet","-show_entries","format=duration","-of","csv=p=0",str(path)],
+                     capture_output=True,text=True)
+    return float(r.stdout.strip())
+
+def build(project):
+    W,H=(1080,1920) if project.get("aspect")=="9:16" else (1920,1080)
+    fps=24; style=project.get("style","whiteboard"); kind=project.get("kind","explainer")
+    voice=project.get("voice") or CHANNEL_VOICES.get(project.get("channel","default"),"Kore")
+    if voice.startswith("Reginald"): voice_render="Reginald"
+    else: voice_render=voice
+    text=project["script"]
+    scenes=split_script(text,kind)
+    for s in project.get("scene_edits",[]):  # editing controls: override title/diagram/narration
+        if s["idx"]<len(scenes): scenes[s["idx"]].update({k:v for k,v in s.items() if k!="idx"})
+    outdir=ROOT/"projects"/project["slug"]; (outdir/"scenes").mkdir(parents=True,exist_ok=True)
+    seg_files=[]; manifest={"title":project["title"],"style":style,"kind":kind,"voice":voice,
+        "google_video_option":"Flow Veo 3.1 Lite / Gemini Omni Flash (free 50 credits/day) — scene prompts in flow_prompts.txt",
+        "scenes":[]}
+    flow=[]
+    for sc in scenes:
+        mp3=outdir/"scenes"/f"s{sc['idx']:02d}.mp3"
+        engine,words=asyncio.run(tts_scene(sc["narration"],voice_render,mp3))
+        d=dur(mp3)+0.45  # natural gap, next scene never too fast
+        nwords=len(sc["narration"].split())
+        frames=int(d*fps)
+        # word timing: real boundaries if available else even spread
+        def shown(t):
+            if words: return sum(1 for off,_,_ in words if off<=t)
+            return min(nwords,int(t/max(d-0.45,0.1)*nwords)+1)
+        raw=outdir/"scenes"/f"s{sc['idx']:02d}.mp4"
+        ff=subprocess.Popen(["ffmpeg","-y","-f","rawvideo","-pix_fmt","rgb24","-s",f"{W}x{H}",
+            "-r",str(fps),"-i","-","-i",str(mp3),"-filter:a","apad=pad_dur=0.45",
+            "-c:v","libx264","-pix_fmt","yuv420p","-crf","19","-preset","veryfast",
+            "-c:a","aac","-t",f"{d:.3f}",str(raw)],stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,stderr=open(str(raw)+".log","wb"))
+        for fr in range(frames):
+            t=fr/fps
+            img=render_scene(sc,style,W,H,min(1,t/1.4),shown(t),nwords,project["title"])
+            ff.stdin.write(img.tobytes())
+        ff.stdin.close(); ff.wait()
+        seg_files.append(raw)
+        manifest["scenes"].append({**sc,"duration":round(d,2),"tts_engine":engine})
+        flow.append(f"Scene {sc['idx']+1}: {sc['title']} — whiteboard explainer, hand draws {pick_icon(sc)} diagram, "
+                    f"clean joins, no text overlay. Narration: {sc['narration']}")
+        print(f"scene {sc['idx']+1}/{len(scenes)} {d:.1f}s {engine}")
+    lst=outdir/"concat.txt"; lst.write_text("".join(f"file '{p.resolve()}'\n" for p in seg_files))
+    final=outdir/"final.mp4"
+    subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(lst),
+        "-af","loudnorm=I=-14:TP=-1:LRA=11","-c:v","copy","-c:a","aac",str(final)],
+        check=True,capture_output=True)
+    # chapters + captions srt + flow prompts + storyboard
+    t=0; chapters=[]; srt=[]
+    for i,sc in enumerate(manifest["scenes"]):
+        chapters.append(f"{int(t//60):02d}:{int(t%60):02d} {sc['title']}")
+        srt.append(f"{i+1}\n{int(t//3600):02d}:{int(t//60)%60:02d}:{t%60:06.3f}".replace(".",",")+
+                   f" --> {int((t+sc['duration'])//3600):02d}:{int((t+sc['duration'])//60)%60:02d}:{(t+sc['duration'])%60:06.3f}".replace(".",",")+
+                   f"\n{sc['narration']}\n")
+        t+=sc["duration"]
+    (outdir/"chapters.txt").write_text("\n".join(chapters))
+    (outdir/"captions.srt").write_text("\n".join(srt))
+    (outdir/"flow_prompts.txt").write_text("\n".join(flow))
+    manifest["duration"]=round(t,2); manifest["final"]=str(final)
+    (outdir/"storyboard.json").write_text(json.dumps(manifest,indent=1))
+    # thumbnail: title scene frame
+    thumb=render_scene(scenes[0],style,W,H,1.0,0,1,project["title"])
+    thumb.save(outdir/"thumbnail.jpg",quality=92)
+    print(json.dumps({"final":str(final),"duration":manifest["duration"],"scenes":len(scenes)}))
+    return manifest
+
+if __name__=="__main__":
+    ap=argparse.ArgumentParser()
+    ap.add_argument("--title",required=True); ap.add_argument("--script")
+    ap.add_argument("--prompt"); ap.add_argument("--doc")
+    ap.add_argument("--style",default="whiteboard",choices=list(STYLES))
+    ap.add_argument("--kind",default="explainer",choices=list(TEMPLATES))
+    ap.add_argument("--voice"); ap.add_argument("--channel",default="default")
+    ap.add_argument("--aspect",default="16:9"); ap.add_argument("--slug")
+    a=ap.parse_args()
+    script=a.script or (Path(a.doc).read_text() if a.doc else None)
+    if not script and a.prompt:  # prompt -> script scaffold (LLM seat can replace via --script)
+        script=(f"{a.prompt}. Here is the simple idea most people miss. "
+                f"First, look at what actually happens step by step. "
+                f"Next, notice the pattern that keeps repeating. "
+                f"Then compare the old way with the better way. "
+                f"That is why {a.prompt.lower()} matters more than it looks.")
+    slug=a.slug or re.sub(r"[^a-z0-9]+","-",a.title.lower()).strip("-")
+    build(dict(title=a.title,script=script,style=a.style,kind=a.kind,voice=a.voice,
+               channel=a.channel,aspect=a.aspect,slug=slug))

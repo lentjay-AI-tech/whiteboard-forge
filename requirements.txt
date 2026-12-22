@@ -1,0 +1,3 @@
+pillow
+edge-tts
+piper-tts
