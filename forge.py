@@ -275,24 +275,25 @@ async def tts_scene(text,voice_name,out_mp3):
             subprocess.run(["ffmpeg","-y","-i",wav,"-codec:a","libmp3lame",str(out_mp3)],
                            check=True,capture_output=True)
             return f"piper:{Path(piper_model).stem} (mapped {voice_name})",None
-    # free Google Translate TTS via curl (works through proxy; chunked)
-    import urllib.parse
-    chunks=[]; cur=""
-    for w in text.split():
-        if len(cur)+len(w)>170: chunks.append(cur); cur=w
-        else: cur=(cur+" "+w).strip()
-    if cur: chunks.append(cur)
-    parts=[]
-    for i,c in enumerate(chunks):
-        pf=f"{out_mp3}.part{i}.mp3"
-        url="https://translate.google.com/translate_tts?ie=UTF-8&tl=en&client=tw-ob&q="+urllib.parse.quote(c)
-        r=subprocess.run(["curl","-s",url,"-A","Mozilla/5.0","-o",pf],capture_output=True)
-        if Path(pf).exists() and Path(pf).stat().st_size>2000: parts.append(pf)
-    if parts:
-        lst=f"{out_mp3}.list"; Path(lst).write_text("".join(f"file '{Path(p).resolve()}'\n" for p in parts))
-        subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",lst,"-codec:a","libmp3lame",str(out_mp3)],
-                       check=True,capture_output=True)
-        return f"google-translate-tts (mapped {voice_name})",None
+    if os.environ.get("WF_TRANSLATE_TTS"):
+        # free Google Translate TTS via curl (works through proxy; chunked)
+        import urllib.parse
+        chunks=[]; cur=""
+        for w in text.split():
+            if len(cur)+len(w)>170: chunks.append(cur); cur=w
+            else: cur=(cur+" "+w).strip()
+        if cur: chunks.append(cur)
+        parts=[]
+        for i,c in enumerate(chunks):
+            pf=f"{out_mp3}.part{i}.mp3"
+            url="https://translate.google.com/translate_tts?ie=UTF-8&tl=en&client=tw-ob&q="+urllib.parse.quote(c)
+            r=subprocess.run(["curl","-s",url,"-A","Mozilla/5.0","-o",pf],capture_output=True)
+            if Path(pf).exists() and Path(pf).stat().st_size>2000: parts.append(pf)
+        if parts:
+            lst=f"{out_mp3}.list"; Path(lst).write_text("".join(f"file '{Path(p).resolve()}'\n" for p in parts))
+            subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",lst,"-codec:a","libmp3lame",str(out_mp3)],
+                           check=True,capture_output=True)
+            return f"google-translate-tts (mapped {voice_name})",None
     import edge_tts
     edge=next((v[3] for v in GOOGLE_VOICES if v[0]==voice_name),"en-US-ChristopherNeural")
     if voice_name.startswith("Reginald"): edge="en-GB-RyanNeural"
@@ -315,10 +316,11 @@ def fetch_footage(url,outdir):
     import hashlib
     out=outdir/f"src-{hashlib.md5(url.encode()).hexdigest()[:8]}.mp4"
     if out.exists() and out.stat().st_size>100000: return out
-    r=subprocess.run([sys.executable,"-m","yt_dlp","-f","bv*[height<=720]+ba/b[height<=720]/b",
+    r=subprocess.run([sys.executable,"-m","yt_dlp","--extractor-args","youtube:player_client=android,web_safari,tv",
+        "-f","bv*[height<=720]+ba/b[height<=720]/b",
         "--merge-output-format","mp4","-o",str(out),url],capture_output=True,text=True,timeout=600)
     if out.exists() and out.stat().st_size>100000: return out
-    print(f"footage fetch FAIL {url}: {r.stderr[-300:]}",file=sys.stderr); return None
+    print(f"footage fetch FAIL {url}: {(r.stderr or r.stdout)[-400:]}"); return None
 
 def footage_segment(src,start,d,mp3,raw,W,H,caption,credit):
     """Cue-clipped muted fair-use clip + our narration, caption bar + credit."""
