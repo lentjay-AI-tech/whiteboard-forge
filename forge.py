@@ -406,7 +406,7 @@ def build(project):
     lst=outdir/"concat.txt"; lst.write_text("".join(f"file '{p.resolve()}'\n" for p in seg_files))
     final=outdir/"final.mp4"
     subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(lst),
-        "-af","loudnorm=I=-14:TP=-2:LRA=11,alimiter=limit=0.7,alimiter=limit=0.89","-c:v","copy","-c:a","aac",str(final)],
+        "-af","volume=-4.5dB,alimiter=limit=0.75,alimiter=limit=0.89","-c:v","copy","-c:a","aac",str(final)],
         check=True,capture_output=True)
     # chapters + captions srt + flow prompts + storyboard
     t=0; chapters=[]; srt=[]
