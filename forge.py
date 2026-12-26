@@ -3,12 +3,16 @@
 Prompt/doc/script -> storyboard -> narrated animated explainer (draw-on visuals,
 word-synced captions, -14 LUFS). No Golpo code/assets; original implementation.
 Styles: whiteboard, canvas, 2d, 3d, chalkboard, infographic, stickman, documentary.
-Voices: full Google Gemini TTS 30-voice catalog (Algenib etc) + channel presets;
-rendered via Gemini 3.8 Flash TTS if GEMINI_API_KEY set, else free edge-tts mapped voice.
+Voices: VOICE-LAW Algenib narrator every channel; 30-voice catalog is for
+distinct caller/host roles only. Gacrux BANNED (owner rejected 2026-12-22).
+No silent TTS fallback: an engine that cannot render Algenib SEND_BACKs.
+Build requires voice-audition evidence (sample + humanizer listen >90);
+publishable requires final listen >90 bound to final sha256. See
+pipeline-core/VOICE-AUDITION-GATE-LAW.md.
 Google video option: Flow Veo 3.1 Lite / Gemini Omni Flash (free 50 credits/day)
 scene-clip prompts exported for pipeline Flow seats.
 """
-import argparse, asyncio, json, math, os, random, re, subprocess, sys, textwrap
+import argparse, asyncio, hashlib, json, math, os, random, re, subprocess, sys, textwrap
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
@@ -29,12 +33,73 @@ GOOGLE_VOICES = [  # name, character, gender, free fallback edge voice
  ("Achird","Friendly","M","en-US-BrandonNeural"),("Zubenelgenubi","Casual","M","en-US-JasonNeural"),
  ("Vindemiatrix","Gentle","F","en-US-EmmaNeural"),("Sadachbia","Lively","M","en-IE-ConnorNeural"),
  ("Sadaltager","Knowledgeable","M","en-GB-ThomasNeural"),("Sulafat","Warm","F","en-US-NancyNeural")]
-CHANNEL_VOICES = {  # our channels -> voice preset
- "chronos-ledger":"Algenib","under-10-minute-money":"Reginald (deep English male)",
- "under-10-minute-truths":"Charon","closed-for-business":"Orus","ai-automation":"Puck",
- "stoic-sovereign-composite":"Sadaltager","written-in-scripture":"Gacrux",
- "revelation-show":"Algenib","rabbit-hole-radio":"Fenrir","sadie-on-a-budget":"Sulafat",
- "atlas-files":"Rasalgethi","grid-down-protocol":"Fenrir","default":"Kore"}
+CHANNEL_VOICES = {c: "Algenib" for c in (  # VOICE-LAW 2026-12-15, all channels
+ "chronos-ledger","under-10-minute-money","under-10-minute-truths",
+ "closed-for-business","ai-automation","stoic-sovereign-composite",
+ "written-in-scripture","revelation-show","rabbit-hole-radio",
+ "sadie-on-a-budget","atlas-files","grid-down-protocol","default")}
+CTA_VOICES = {"under-10-minute-money": "Reginald (deep English male)"}  # CTA only, never narrator
+NARRATOR_VOICE = "Algenib"
+BANNED_NARRATOR_VOICES = ("gacrux", "enceladus", "avocado")  # Gacrux owner-rejected 2026-12-22
+NON_RENDERING_ENGINES = ("piper", "google-translate-tts", "translate_tts", "edge-tts", "edge_tts")
+class VoiceGateError(RuntimeError): pass
+
+def _humanizer_reasons(where, h, full_key):
+    r=[]; h=h or {}; seat=str(h.get("seat") or ""); modeled=str(h.get("modeled_on") or "")
+    if not seat or not modeled or any(g in (seat+modeled).lower() for g in ("generic","tbd","unknown","unnamed","agent","team")):
+        r.append(f"{where}: named humanizer seat/modeled_on missing/generic")
+    if h.get(full_key) is not True: r.append(f"{where}.{full_key}!=True (no full listen)")
+    for k in ("score","pacing_score","breathing_score"):
+        v=h.get(k)
+        if not isinstance(v,(int,float)) or isinstance(v,bool) or v<=90: r.append(f"{where}.{k}={v!r} not >90")
+    return r
+
+def voice_gate_reasons(ev, final_sha256=None, channel="", require_final=True):
+    """Audition+listen gate; [] = PASS. See VOICE-AUDITION-GATE-LAW.md."""
+    if not isinstance(ev,dict) or not ev:
+        return ["voice_audition evidence missing: run --audition, humanizer listens, scores >90"]
+    r=[]; voice=str(ev.get("voice") or "")
+    if voice.lower() in BANNED_NARRATOR_VOICES: r.append(f"narrator voice {voice!r} BANNED (owner-rejected)")
+    elif voice!=NARRATOR_VOICE: r.append(f"narrator voice {voice!r} != {NARRATOR_VOICE!r} (VOICE-LAW)")
+    engine=str(ev.get("engine") or "")
+    if not engine: r.append("engine missing")
+    elif any(e in engine.lower() for e in NON_RENDERING_ENGINES):
+        r.append(f"engine {engine!r} cannot render {NARRATOR_VOICE}; silent fallback substitution")
+    elif NARRATOR_VOICE.lower() not in engine.lower(): r.append(f"engine {engine!r} does not name actual voice {NARRATOR_VOICE}")
+    if not re.fullmatch(r"[0-9a-f]{64}",str(ev.get("sample_sha256") or "")): r.append("sample_sha256 missing/not sha256")
+    if not isinstance(ev.get("sample_seconds"),(int,float)) or ev["sample_seconds"]<20: r.append("sample_seconds <20")
+    tts=ev.get("tts") or {}
+    for k,lo,hi in (("rate_pct",-20,10),("pitch_hz",-10,10)):
+        v=tts.get(k)
+        if not isinstance(v,(int,float)) or not lo<=v<=hi: r.append(f"tts.{k}={v!r} outside [{lo},{hi}]")
+    r+=_humanizer_reasons("humanizer",ev.get("humanizer"),"listened_full_sample")
+    lo,hi=(100,165) if "scripture" in str(channel) else (100,175)
+    if not isinstance(ev.get("wpm"),(int,float)) or not lo<=ev["wpm"]<=hi: r.append(f"wpm={ev.get('wpm')!r} outside [{lo},{hi}]")
+    if not isinstance(ev.get("max_breath_words"),(int,float)) or ev["max_breath_words"]>26: r.append(f"max_breath_words={ev.get('max_breath_words')!r} >26")
+    if not isinstance(ev.get("scene_gap_s"),(int,float)) or not 0.3<=ev["scene_gap_s"]<=1.0: r.append(f"scene_gap_s={ev.get('scene_gap_s')!r} outside [0.3,1.0]")
+    if not isinstance(ev.get("caption_max_lead_s"),(int,float)) or ev["caption_max_lead_s"]>0.05: r.append(f"caption_max_lead_s={ev.get('caption_max_lead_s')!r} >0.05 (captions ahead)")
+    if require_final:
+        fl=ev.get("final_listen") or {}; fsha=str(fl.get("final_sha256") or "")
+        if not re.fullmatch(r"[0-9a-f]{64}",fsha): r.append("final_listen.final_sha256 missing")
+        elif final_sha256 and fsha!=final_sha256: r.append("final_listen hash != final file hash (rebuild invalidates listen)")
+        r+=_humanizer_reasons("final_listen",fl,"listened_full")
+    return r
+
+def max_breath_words(text):
+    return max((len(g.split()) for g in re.split(r"[.!?,;:]",text)),default=0)
+
+def resolve_voice(project):
+    voice=project.get("voice") or CHANNEL_VOICES.get(project.get("channel","default"),NARRATOR_VOICE)
+    if str(voice).lower() in BANNED_NARRATOR_VOICES or voice!=NARRATOR_VOICE:
+        raise VoiceGateError(f"SEND_BACK narrator voice {voice!r}: Algenib only, Gacrux/Enceladus/avocado banned")
+    return voice
+
+def caption_words_shown(t, nwords, speech_dur, words=None):
+    """Words populate as spoken, NEVER ahead (0 at t=0)."""
+    if words: return sum(1 for off,_,_ in words if off<=t)
+    if t<=0 or speech_dur<=0: return 0
+    return min(nwords,int(max(0.0,t-0.15)/speech_dur*nwords))
+
 STYLES = {
  "whiteboard": dict(bg=(252,252,248),ink=(25,25,30),accent=(200,40,40),accent2=(30,90,200),wobble=2.2,fill=False),
  "canvas":     dict(bg=(250,246,235),ink=(35,35,45),accent=(230,120,30),accent2=(20,150,140),wobble=1.2,fill=True),
@@ -298,67 +363,34 @@ def render_scene(scene,style_name,W,H,progress,words_shown,total_words,video_tit
             d.text((W//2,H-bh-36+16+i*58),ln,font=cf,fill=(255,255,255),anchor="ma")
     return img
 
-async def tts_scene(text,voice_name,out_mp3):
-    """Gemini 3.8 Flash TTS if key, else free edge-tts mapped voice. Returns word timings."""
+async def tts_scene(text,voice_name,out_mp3,rate_pct=-5,pitch_hz=0):
+    """Render the NAMED voice or SEND_BACK. No Piper/Translate/edge fallback:
+    those cannot render Algenib and silently substituted a generic voice
+    (Babylon/Plagues 97/97 scenes google-translate-tts, owner-rejected).
+    Rotate Gemini account/key on quota; never substitute the voice."""
+    if voice_name!=NARRATOR_VOICE:
+        raise VoiceGateError(f"SEND_BACK tts voice {voice_name!r} != {NARRATOR_VOICE}")
+    if not (-20<=rate_pct<=10 and -10<=pitch_hz<=10):
+        raise VoiceGateError(f"SEND_BACK tts rate_pct={rate_pct} pitch_hz={pitch_hz} out of range")
     key=os.environ.get("GEMINI_API_KEY")
-    timings=None
-    if key and voice_name in [v[0] for v in GOOGLE_VOICES]:
-        import urllib.request, base64
-        body=json.dumps({"contents":[{"parts":[{"text":text}]}],
-          "generationConfig":{"responseModalities":["AUDIO"],"speechConfig":
-            {"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":voice_name}}}}}).encode()
-        req=urllib.request.Request(
-          "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent",
-          data=body,headers={"Content-Type":"application/json","x-goog-api-key":key})
-        try:
-            r=json.load(urllib.request.urlopen(req,timeout=120))
-            pcm=base64.b64decode(r["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
-            raw=str(out_mp3)+".pcm"; Path(raw).write_bytes(pcm)
-            subprocess.run(["ffmpeg","-y","-f","s16le","-ar","24000","-ac","1","-i",raw,
-                            "-codec:a","libmp3lame",str(out_mp3)],check=True,capture_output=True)
-            return "gemini-3.8-flash-tts",None
-        except Exception as e:
-            print(f"Gemini TTS fallback ({e})",file=sys.stderr)
-    # free local Piper voice (never stops, $0) — mapped pitch per Google voice gender
-    piper_model=os.environ.get("PIPER_MODEL","/tmp/piper-voices/en_US-lessac-medium.onnx")
-    if Path(piper_model).exists():
-        wav=str(out_mp3)+".wav"
-        r=subprocess.run([sys.executable,"-m","piper","-m",piper_model,"-f",wav],
-                         input=text.encode(),capture_output=True)
-        if r.returncode==0 and Path(wav).exists():
-            subprocess.run(["ffmpeg","-y","-i",wav,"-codec:a","libmp3lame",str(out_mp3)],
-                           check=True,capture_output=True)
-            return f"piper:{Path(piper_model).stem} (mapped {voice_name})",None
-    if True:  # translate TTS: edge-tts blocked on runner IPs 2026-12-21
-        # free Google Translate TTS via curl (works through proxy; chunked)
-        import urllib.parse
-        chunks=[]; cur=""
-        for w in text.split():
-            if len(cur)+len(w)>170: chunks.append(cur); cur=w
-            else: cur=(cur+" "+w).strip()
-        if cur: chunks.append(cur)
-        parts=[]
-        for i,c in enumerate(chunks):
-            pf=f"{out_mp3}.part{i}.mp3"
-            url="https://translate.google.com/translate_tts?ie=UTF-8&tl=en&client=tw-ob&q="+urllib.parse.quote(c)
-            r=subprocess.run(["curl","-s",url,"-A","Mozilla/5.0","-o",pf],capture_output=True)
-            if Path(pf).exists() and Path(pf).stat().st_size>2000: parts.append(pf)
-        if parts:
-            lst=f"{out_mp3}.list"; Path(lst).write_text("".join(f"file '{Path(p).resolve()}'\n" for p in parts))
-            subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",lst,"-codec:a","libmp3lame",str(out_mp3)],
-                           check=True,capture_output=True)
-            return f"google-translate-tts (mapped {voice_name})",None
-    import edge_tts
-    edge=next((v[3] for v in GOOGLE_VOICES if v[0]==voice_name),"en-US-ChristopherNeural")
-    if voice_name.startswith("Reginald"): edge="en-GB-RyanNeural"
-    comm=edge_tts.Communicate(text,edge)
-    words=[]
-    with open(out_mp3,"wb") as f:
-        async for chunk in comm.stream():
-            if chunk["type"]=="audio": f.write(chunk["data"])
-            elif chunk["type"]=="WordBoundary":
-                words.append((chunk["offset"]/1e7,chunk["duration"]/1e7,chunk["text"]))
-    return f"edge-tts:{edge}",words
+    if not key:
+        raise VoiceGateError("SEND_BACK GEMINI_API_KEY unset: cannot render Algenib; rotate account/key, no fallback voice")
+    import urllib.request, base64
+    body=json.dumps({"contents":[{"parts":[{"text":text}]}],
+      "generationConfig":{"responseModalities":["AUDIO"],"speechConfig":
+        {"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":voice_name}}}}}).encode()
+    req=urllib.request.Request(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent",
+      data=body,headers={"Content-Type":"application/json","x-goog-api-key":key})
+    try:
+        r=json.load(urllib.request.urlopen(req,timeout=120))
+        pcm=base64.b64decode(r["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
+    except Exception as e:
+        raise VoiceGateError(f"SEND_BACK Gemini TTS failed ({e}); rotate account/key, no fallback voice")
+    raw=str(out_mp3)+".pcm"; Path(raw).write_bytes(pcm)
+    subprocess.run(["ffmpeg","-y","-f","s16le","-ar","24000","-ac","1","-i",raw,
+                    "-codec:a","libmp3lame",str(out_mp3)],check=True,capture_output=True)
+    return f"gemini-3.8-flash-tts:{voice_name}",None
 
 def dur(path):
     r=subprocess.run(["ffprobe","-v","quiet","-show_entries","format=duration","-of","csv=p=0",str(path)],
@@ -377,13 +409,17 @@ def fetch_footage(url,outdir):
     print(f"footage fetch FAIL {url}: {(r.stderr or r.stdout)[-400:]}"); return None
 
 def footage_segment(src,start,d,mp3,raw,W,H,caption,credit):
-    """Cue-clipped muted fair-use clip + our narration, caption bar + credit."""
-    cap=caption.replace("'","").replace(":","\:")[:110]
-    cred=credit.replace("'","").replace(":","\:")
+    """Cue-clipped muted fair-use clip + our narration. Captions chunked
+    ~6 words, each enabled only in its speech window (never ahead;
+    was full narration static from t=0)."""
+    words=caption.split(); chunks=[" ".join(words[i:i+6]) for i in range(0,len(words),6)] or [""]
+    esc=lambda c:c.replace("'","").replace(":","\\:").replace(",","\\,")
+    caps=",".join(f"drawtext=fontfile={FONT_B}:text='{esc(c)}':fontsize=40:fontcolor=white:"
+                  f"x=(w-text_w)/2:y={H-128}:enable='between(t,{d*i/len(chunks):.3f},{d*(i+1)/len(chunks):.3f})'"
+                  for i,c in enumerate(chunks))
     vf=(f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps=24,"
-        f"drawbox=x=90:y={H-150}:w={W-180}:h=110:color=black@0.72:t=fill,"
-        f"drawtext=fontfile={FONT_B}:text='{cap}':fontsize=40:fontcolor=white:x=(w-text_w)/2:y={H-128},"
-        f"drawtext=fontfile={FONT_R}:text='{cred}':fontsize=26:fontcolor=white@0.85:x=24:y=20")
+        f"drawbox=x=90:y={H-150}:w={W-180}:h=110:color=black@0.72:t=fill,{caps},"
+        f"drawtext=fontfile={FONT_R}:text='{esc(credit)}':fontsize=26:fontcolor=white@0.85:x=24:y=20")
     r=subprocess.run(["ffmpeg","-y","-ss",str(start),"-t",f"{d:.3f}","-i",str(src),"-i",str(mp3),
         "-filter:v",vf,"-filter:a",f"apad=whole_dur={d:.3f}","-map","0:v","-map","1:a",
         "-c:v","libx264","-pix_fmt","yuv420p","-crf","19","-preset","veryfast","-c:a","aac",
@@ -411,9 +447,13 @@ def build(project):
     if project.get("resolution")=="4k": W,H=W*2,H*2
     overlay={k:project.get(k) for k in ("logo","avatar","brand","media","pen_mode","custom_style") if project.get(k)}
     fps=24; style=project.get("style","whiteboard"); kind=project.get("kind","explainer")
-    voice=project.get("voice") or CHANNEL_VOICES.get(project.get("channel","default"),"Kore")
-    if voice.startswith("Reginald"): voice_render="Reginald"
-    else: voice_render=voice
+    voice=resolve_voice(project); voice_render=voice
+    rate_pct=project.get("tts_rate_pct",-5); pitch_hz=project.get("tts_pitch_hz",0)
+    ev=project.get("voice_audition")
+    reasons=voice_gate_reasons(ev,channel=project.get("channel",""),require_final=False)
+    if ev and (ev.get("tts") or {})!={"rate_pct":rate_pct,"pitch_hz":pitch_hz}:
+        reasons.append("tts settings changed since audition; re-audition")
+    if reasons: raise VoiceGateError("SEND_BACK voice gate: "+"; ".join(reasons))
     text=project["script"]
     scenes=split_script(text,kind)
     for s in project.get("scene_edits",[]):  # editing controls: override title/diagram/narration
@@ -438,14 +478,19 @@ def build(project):
             subprocess.run(["ffmpeg","-y","-ss",f"{start:.3f}","-t",f"{seg:.3f}","-i",project["own_narration"],"-codec:a","libmp3lame",str(mp3)],check=True,capture_output=True)
             engine,words="own-narration",None
         else:
-            engine,words=asyncio.run(tts_scene(sc["narration"],voice_render,mp3))
-        d=max(dur(mp3)+0.45, sc.get("timing_ms",0)/1000.0)  # ms timing / natural gap, next scene never too fast
+            engine,words=asyncio.run(tts_scene(sc["narration"],voice_render,mp3,rate_pct,pitch_hz))
+        if engine!="own-narration" and engine!=ev.get("engine"):
+            raise VoiceGateError(f"SEND_BACK engine {engine!r} != auditioned {ev.get('engine')!r}")
+        speech=dur(mp3); d=max(speech+0.45, sc.get("timing_ms",0)/1000.0)  # breathing gap / ms timing
+        wpm=len(sc["narration"].split())/max(speech,0.1)*60
+        lo,hi=(100,165) if "scripture" in str(project.get("channel","")) else (100,175)
+        if not lo<=wpm<=hi:
+            raise VoiceGateError(f"SEND_BACK scene {sc['idx']+1} pacing {wpm:.0f} wpm outside [{lo},{hi}]")
+        sc["wpm"]=round(wpm,1)
         nwords=len(sc["narration"].split())
         frames=int(d*fps)
         # word timing: real boundaries if available else even spread
-        def shown(t):
-            if words: return sum(1 for off,_,_ in words if off<=t)
-            return min(nwords,int(t/max(d-0.45,0.1)*nwords)+1)
+        def shown(t): return caption_words_shown(t,nwords,max(d-0.45,0.1),words)
         raw=outdir/"scenes"/f"s{sc['idx']:02d}.mp4"
         if sc["idx"] in foot:
             f=foot[sc["idx"]]
@@ -494,14 +539,23 @@ def build(project):
     t=0; chapters=[]; srt=[]
     for i,sc in enumerate(manifest["scenes"]):
         chapters.append(f"{int(t//60):02d}:{int(t%60):02d} {sc['title']}")
-        srt.append(f"{i+1}\n{int(t//3600):02d}:{int(t//60)%60:02d}:{t%60:06.3f}".replace(".",",")+
-                   f" --> {int((t+sc['duration'])//3600):02d}:{int((t+sc['duration'])//60)%60:02d}:{(t+sc['duration'])%60:06.3f}".replace(".",",")+
-                   f"\n{sc['narration']}\n")
+        ws=sc["narration"].split(); ch=[" ".join(ws[j:j+6]) for j in range(0,len(ws),6)] or [""]
+        for ci,c in enumerate(ch):
+            cs=t+sc["duration"]*ci/len(ch); ce=t+sc["duration"]*(ci+1)/len(ch)
+            fmt=lambda x:f"{int(x//3600):02d}:{int(x//60)%60:02d}:{x%60:06.3f}".replace(".",",")
+            srt.append(f"{len(srt)+1}\n{fmt(cs)} --> {fmt(ce)}\n{c}\n")
         t+=sc["duration"]
     (outdir/"chapters.txt").write_text("\n".join(chapters))
     (outdir/"captions.srt").write_text("\n".join(srt))
     (outdir/"flow_prompts.txt").write_text("\n".join(flow))
     manifest["duration"]=round(t,2); manifest["final"]=str(final)
+    manifest["channel"]=project.get("channel","default")
+    manifest["final_sha256"]=hashlib.sha256(final.read_bytes()).hexdigest()
+    manifest["voice_audition"]=ev; manifest["tts"]={"rate_pct":rate_pct,"pitch_hz":pitch_hz}
+    manifest["max_breath_words"]=max_breath_words(text)
+    manifest["publishable"]=False
+    manifest["voice_gate"]={"status":"SEND_BACK awaiting humanizer final listen >90 bound to final_sha256",
+                            "final_sha256":manifest["final_sha256"]}
     (outdir/"storyboard.json").write_text(json.dumps(manifest,indent=1))
     # thumbnail: title scene frame
     thumb=make_thumbnail(project["thumb_lines"],min(W,1920),min(H,1080)) if project.get("thumb_lines") else render_scene(scenes[0],style,W,H,1.0,0,1,project["title"],overlay)
@@ -522,9 +576,32 @@ if __name__=="__main__":
     ap.add_argument("--logo"); ap.add_argument("--avatar"); ap.add_argument("--brand"); ap.add_argument("--media",default="")
     ap.add_argument("--music"); ap.add_argument("--own-narration"); ap.add_argument("--pen-mode",default="pen",choices=list(PEN_MODES))
     ap.add_argument("--resolution",default="1080p",choices=["1080p","4k"]); ap.add_argument("--storyboard-only",action="store_true")
+    ap.add_argument("--audition",action="store_true",help="render voice audition sample + evidence template")
+    ap.add_argument("--verify-final",nargs=2,metavar=("STORYBOARD","EVIDENCE"))
     a=ap.parse_args()
+    if a.verify_final:
+        man=json.loads(Path(a.verify_final[0]).read_text())
+        ev=json.loads(Path(a.verify_final[1]).read_text())
+        rs=voice_gate_reasons(ev,man.get("final_sha256"),man.get("channel",""))
+        print(json.dumps({"verdict":"SEND_BACK" if rs else "PASS","reasons":rs,"final_sha256":man.get("final_sha256")}))
+        raise SystemExit(1 if rs else 0)
     if a.project:
-        build(json.loads(Path(a.project).read_text())); raise SystemExit
+        proj=json.loads(Path(a.project).read_text())
+        if a.audition:
+            voice=resolve_voice(proj); sample=" ".join(proj["script"].split()[:75])
+            out=ROOT/"projects"/proj["slug"]; out.mkdir(parents=True,exist_ok=True)
+            mp3=out/"voice-audition.mp3"
+            engine,_=asyncio.run(tts_scene(sample,voice,mp3,proj.get("tts_rate_pct",-5),proj.get("tts_pitch_hz",0)))
+            secs=dur(mp3)
+            print(json.dumps({"voice_audition":{"voice":voice,"engine":engine,"sample_file":str(mp3),
+              "sample_sha256":hashlib.sha256(mp3.read_bytes()).hexdigest(),"sample_seconds":round(secs,2),
+              "tts":{"rate_pct":proj.get("tts_rate_pct",-5),"pitch_hz":proj.get("tts_pitch_hz",0)},
+              "humanizer":{"seat":"humanizer_vocals_timing","modeled_on":"Kristin Linklater",
+                           "listened_full_sample":False,"score":None,"pacing_score":None,"breathing_score":None},
+              "wpm":round(len(sample.split())/secs*60,1),"max_breath_words":max_breath_words(proj["script"]),
+              "scene_gap_s":0.45,"caption_max_lead_s":0.0}},indent=1))
+            raise SystemExit
+        build(proj); raise SystemExit
     script=a.script
     if not script and a.doc:
         try:

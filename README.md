@@ -9,7 +9,7 @@ Diagrams: title flow timeline list compare stat cycle recap.
 Kinds: explainer money history bible stoic news business shorts podcast product.
 Voices: full 30 Google Gemini TTS catalog incl Algenib + channel presets
 (Chronos/Revelation=Algenib, Money=Reginald deep English male, Truths=Charon,
-CFB=Orus, AI=Puck, Stoic=Sadaltager, Scripture=Gacrux, Sadie=Sulafat).
+CFB=Orus, AI=Puck, Stoic=Sadaltager, Scripture=Algenib (Gacrux BANNED owner-rejected 2026-12-22), Sadie=Sulafat).
 Render: Gemini 3.8 Flash TTS if GEMINI_API_KEY, else free Piper/edge mapped.
 Free Google video: Flow 50 credits/day, Veo 3.1 Lite + Gemini Omni Flash 1.2;
 forge exports flow_prompts.txt per scene. (3.8 = Gemini 3.8 Flash TTS voice.)
@@ -26,3 +26,10 @@ natural-language editing, ms timing, script review/storyboard, voice+video
 instructions, team unlimited, API + Node SDK (sdk/) + MCP (mcp_server.py),
 podcast RSS, 4K, unlimited credits, no watermark. See FEATURES-ULTRA.md.
 Watchdog: python3 watchdog.py --once. Tests: python3 -m unittest test_ultra test_watchdog.
+VOICE GATE (2026-12-22): narrator Algenib every channel (VOICE-LAW); no
+silent Piper/Translate/edge fallback (cannot render Algenib = SEND_BACK,
+rotate Gemini account/key). Build requires project voice_audition evidence:
+`forge.py --project X --audition` renders sample+template; humanizer listens
+full sample, score/pacing/breathing >90, tts rate/pitch locked to audition.
+Final publishable only via `--verify-final storyboard.json evidence.json`:
+humanizer final listen >90 bound to final_sha256. Captions never ahead.
