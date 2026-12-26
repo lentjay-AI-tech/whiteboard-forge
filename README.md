@@ -16,3 +16,13 @@ forge exports flow_prompts.txt per scene. (3.8 = Gemini 3.8 Flash TTS voice.)
 Guru/editor: Galloway/Hoyos/Donaldson/Rosenblum structure; Pollard/Sixel/Coates/
 Murch/Wall/Schoonmaker editor seats, >90 gate. See GURU-EDITOR-STRUCTURE.md.
 Pipeline: pipeline-core/WHITEBOARD-FORGE-LAW.md, all 23 pipelines.
+
+## Ultra/Ultimate unlocked (2026-12-25)
+Every public top-tier Golpo feature clean-room in ours, free: 24 styles
+(Sketch+Canvas families), pen/stylus/marker hand, 59 languages + 10 variants,
+PDF/DOCX/audio/video input, own narration, consent voice profiles, AI presenter
+avatar PiP, own media/logo/brand/custom style, music, frame/component +
+natural-language editing, ms timing, script review/storyboard, voice+video
+instructions, team unlimited, API + Node SDK (sdk/) + MCP (mcp_server.py),
+podcast RSS, 4K, unlimited credits, no watermark. See FEATURES-ULTRA.md.
+Watchdog: python3 watchdog.py --once. Tests: python3 -m unittest test_ultra test_watchdog.

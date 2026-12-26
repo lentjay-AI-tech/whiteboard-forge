@@ -1,0 +1,4 @@
+__pycache__/
+projects/
+watchdog-state.json
+*.pyc

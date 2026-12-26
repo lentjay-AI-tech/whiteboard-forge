@@ -43,7 +43,27 @@ STYLES = {
  "chalkboard": dict(bg=(38,70,58),ink=(245,245,240),accent=(255,220,90),accent2=(160,230,255),wobble=2.6,fill=False),
  "infographic":dict(bg=(255,255,255),ink=(15,20,35),accent=(0,170,120),accent2=(255,160,0),wobble=0,fill=True),
  "stickman":   dict(bg=(255,255,252),ink=(20,20,20),accent=(220,50,50),accent2=(50,120,220),wobble=3.0,fill=False,stick=True),
- "documentary":dict(bg=(242,238,230),ink=(40,35,30),accent=(160,60,40),accent2=(90,110,90),wobble=0.6,fill=True)}
+ "documentary":dict(bg=(242,238,230),ink=(40,35,30),accent=(160,60,40),accent2=(90,110,90),wobble=0.6,fill=True),
+ # Sketch family (clean-room equivalents, all unlocked)
+ "classic":dict(bg=(255,255,255),ink=(20,20,20),accent=(20,20,20),accent2=(120,120,120),wobble=2.0,fill=False),
+ "improved":dict(bg=(252,252,248),ink=(25,25,30),accent=(200,40,40),accent2=(30,90,200),wobble=1.6,fill=True),
+ "dry-erase":dict(bg=(248,252,255),ink=(30,60,140),accent=(220,40,40),accent2=(20,160,90),wobble=1.4,fill=False),
+ "professional-clean":dict(bg=(255,255,255),ink=(30,35,50),accent=(0,110,200),accent2=(0,180,160),wobble=0.4,fill=True),
+ "crayon":dict(bg=(255,250,235),ink=(90,50,30),accent=(240,90,40),accent2=(60,170,80),wobble=3.4,fill=True),
+ "formal":dict(bg=(245,243,238),ink=(35,35,45),accent=(120,90,30),accent2=(70,80,110),wobble=0.5,fill=False),
+ "creative":dict(bg=(255,244,250),ink=(60,30,90),accent=(240,60,160),accent2=(40,200,220),wobble=2.4,fill=True),
+ "infographics":dict(bg=(255,255,255),ink=(15,20,35),accent=(0,170,120),accent2=(255,160,0),wobble=0,fill=True),
+ "pen-in-hand":dict(bg=(252,252,248),ink=(25,25,30),accent=(200,40,40),accent2=(30,90,200),wobble=2.2,fill=False,hand=True),
+ # Canvas family
+ "canvas-whiteboard":dict(bg=(252,252,248),ink=(25,25,30),accent=(200,40,40),accent2=(30,90,200),wobble=1.2,fill=True),
+ "modern-minimal":dict(bg=(250,250,250),ink=(25,25,25),accent=(255,90,60),accent2=(40,40,40),wobble=0,fill=True),
+ "playful":dict(bg=(255,248,220),ink=(50,40,90),accent=(255,110,60),accent2=(60,190,220),wobble=1.8,fill=True),
+ "technical":dict(bg=(235,245,255),ink=(15,45,90),accent=(0,120,220),accent2=(255,140,0),wobble=0.3,fill=True),
+ "editorial":dict(bg=(248,244,236),ink=(30,28,25),accent=(180,40,40),accent2=(90,90,90),wobble=0.6,fill=True),
+ "sharpie":dict(bg=(255,255,255),ink=(10,10,10),accent=(220,30,30),accent2=(30,30,220),wobble=1.0,fill=False),
+ "enhanced-whiteboard":dict(bg=(250,252,255),ink=(20,30,60),accent=(230,60,60),accent2=(30,140,220),wobble=1.0,fill=True,hand=True)}
+PEN_MODES={"pen":dict(width=5,hand=True),"stylus":dict(width=3,hand=True),"marker":dict(width=9,hand=True),"none":dict(width=5,hand=False)}
+LANGUAGES=["en","es","fr","de","it","pt","nl","pl","ru","uk","tr","ar","he","fa","ur","hi","bn","ta","te","mr","pa","gu","kn","ml","zh","ja","ko","vi","th","id","ms","tl","sw","ha","yo","ig","am","sv","no","da","fi","cs","sk","hu","ro","bg","hr","sr","el","ca","eu","gl"]
 TEMPLATES = {  # video kind -> scene diagram rotation + hook pattern
  "explainer":["title","flow","list","compare","stat","cycle","recap"],
  "money":["title","stat","compare","flow","list","recap"],
@@ -150,8 +170,14 @@ def pick_icon(scene):
         if re.search(pat,t): return k
     return "star"
 
-def render_scene(scene,style_name,W,H,progress,words_shown,total_words,video_title):
-    st=STYLES[style_name]; rng=random.Random(scene["idx"]*77+3)
+def render_scene(scene,style_name,W,H,progress,words_shown,total_words,video_title,overlay=None):
+    overlay=overlay or {}
+    st=dict(STYLES.get(style_name,STYLES["whiteboard"]))
+    if overlay.get("custom_style"):
+        cs=overlay["custom_style"]
+        for k in ("bg","ink","accent","accent2"):
+            if k in cs: st[k]=tuple(cs[k]) if isinstance(cs[k],(list,tuple)) else cs[k]
+    rng=random.Random(scene["idx"]*77+3)
     img=Image.new("RGB",(W,H),st["bg"]); d=ImageDraw.Draw(img,"RGBA")
     ink,acc,acc2,wob=st["ink"],st["accent"],st["accent2"],st["wobble"]
     # paper grid dots
@@ -234,6 +260,34 @@ def render_scene(scene,style_name,W,H,progress,words_shown,total_words,video_tit
         wob_line(d,(sx,sy-30),(sx-70,sy+25),ink,7,wob,rng)
         wob_line(d,(sx,sy+60),(sx-65,sy+150),ink,7,wob,rng)
         wob_line(d,(sx,sy+60),(sx+65,sy+150),ink,7,wob,rng)
+    # own media / PiP / avatar presenter / logo / branding (all unlocked)
+    def _paste(path,box,circle=False):
+        try:
+            im=Image.open(path).convert("RGBA"); im.thumbnail((box[2]-box[0],box[3]-box[1]))
+            x=box[0]+(box[2]-box[0]-im.width)//2; y=box[1]+(box[3]-box[1]-im.height)//2
+            if circle:
+                m=Image.new("L",im.size,0); ImageDraw.Draw(m).ellipse([0,0,im.width,im.height],fill=255); im.putalpha(m)
+            img.paste(im,(x,y),im)
+        except Exception: pass
+    media=(scene.get("media") or overlay.get("media") or [])
+    if isinstance(media,str): media=[media]
+    for i,mp in enumerate(media[:2]):
+        _paste(mp,(W-470,120+i*330,W-90,430+i*330))
+    if overlay.get("avatar"):
+        d.ellipse([W-330,H-560,W-60,H-290],fill=acc+(70,),outline=acc,width=6)
+        _paste(overlay["avatar"],(W-320,H-550,W-70,H-300),circle=True)
+        # presenter mouth bar animates with progress (simple lip-sync cue)
+        mh=8+int(18*abs(math.sin(progress*22)))
+        d.rounded_rectangle([W-235,H-345-mh//2,W-155,H-345+mh//2],radius=8,fill=(180,40,40))
+    if overlay.get("logo"): _paste(overlay["logo"],(36,30,300,150))
+    if overlay.get("brand"):
+        d.text((44,H-210),str(overlay["brand"])[:40],font=font(36),fill=acc,anchor="lm")
+    pen=PEN_MODES.get(overlay.get("pen_mode","pen" if st.get("hand") else "none"),PEN_MODES["none"])
+    if pen.get("hand") and progress<0.98:
+        hx=int(W*0.18+W*0.64*min(1,progress*1.6)); hy=int(H*0.62-120*math.sin(progress*9))
+        d.ellipse([hx-46,hy-46,hx+46,hy+46],fill=(242,194,155),outline=ink,width=5)  # hand
+        d.line([(hx,hy),(hx+120,hy-170)],fill=ink,width=pen["width"]+7)  # pen/stylus/marker
+        d.polygon([(hx,hy),(hx+22,hy-34),(hx-14,hy-22)],fill=acc)
     # captions: words populate as spoken, 1 line bottom size ~60 (scaled)
     cap=" ".join(scene["narration"].split()[:words_shown])
     if cap:
@@ -331,7 +385,7 @@ def footage_segment(src,start,d,mp3,raw,W,H,caption,credit):
         f"drawtext=fontfile={FONT_B}:text='{cap}':fontsize=40:fontcolor=white:x=(w-text_w)/2:y={H-128},"
         f"drawtext=fontfile={FONT_R}:text='{cred}':fontsize=26:fontcolor=white@0.85:x=24:y=20")
     r=subprocess.run(["ffmpeg","-y","-ss",str(start),"-t",f"{d:.3f}","-i",str(src),"-i",str(mp3),
-        "-filter:v",vf,"-filter:a","apad=pad_dur=0.45","-map","0:v","-map","1:a",
+        "-filter:v",vf,"-filter:a",f"apad=whole_dur={d:.3f}","-map","0:v","-map","1:a",
         "-c:v","libx264","-pix_fmt","yuv420p","-crf","19","-preset","veryfast","-c:a","aac",
         "-t",f"{d:.3f}",str(raw)],capture_output=True,text=True)
     return r.returncode==0 and Path(raw).exists()
@@ -353,7 +407,9 @@ def make_thumbnail(lines,W,H):
 
 
 def build(project):
-    W,H=(1080,1920) if project.get("aspect")=="9:16" else (1920,1080)
+    W,H={"9:16":(1080,1920),"1:1":(1080,1080),"4:5":(1080,1350)}.get(project.get("aspect"),(1920,1080))
+    if project.get("resolution")=="4k": W,H=W*2,H*2
+    overlay={k:project.get(k) for k in ("logo","avatar","brand","media","pen_mode","custom_style") if project.get(k)}
     fps=24; style=project.get("style","whiteboard"); kind=project.get("kind","explainer")
     voice=project.get("voice") or CHANNEL_VOICES.get(project.get("channel","default"),"Kore")
     if voice.startswith("Reginald"): voice_render="Reginald"
@@ -363,15 +419,27 @@ def build(project):
     for s in project.get("scene_edits",[]):  # editing controls: override title/diagram/narration
         if s["idx"]<len(scenes): scenes[s["idx"]].update({k:v for k,v in s.items() if k!="idx"})
     outdir=ROOT/"projects"/project["slug"]; (outdir/"scenes").mkdir(parents=True,exist_ok=True)
+    if project.get("storyboard_only"):
+        sb={"title":project["title"],"style":style,"kind":kind,"voice":voice,"scenes":scenes,"review":"edit scenes then render"}
+        (outdir/"storyboard.json").write_text(json.dumps(sb,indent=1)); print(json.dumps({"storyboard":str(outdir/"storyboard.json"),"scenes":len(scenes)})); return {**sb,"duration":0,"final":None}
     foot={f["scene"]:f for f in project.get("footage",[])}; foot_src={}
-    seg_files=[]; manifest={"title":project["title"],"style":style,"kind":kind,"voice":voice,
+    seg_files=[]; manifest={"title":project["title"],"style":style,"kind":kind,"voice":voice,"language":project.get("language","en"),
+        "languages_variants":project.get("languages",[]),"voice_instructions":project.get("voice_instructions",""),
+        "video_instructions":project.get("video_instructions",""),"aspect":project.get("aspect","16:9"),
+        "resolution":project.get("resolution","1080p"),"watermark":False,"unlimited":True,"credits":"unlimited",
         "google_video_option":"Flow Veo 3.1 Lite / Gemini Omni Flash (free 50 credits/day) — scene prompts in flow_prompts.txt",
         "scenes":[]}
     flow=[]
     for sc in scenes:
         mp3=outdir/"scenes"/f"s{sc['idx']:02d}.mp3"
-        engine,words=asyncio.run(tts_scene(sc["narration"],voice_render,mp3))
-        d=dur(mp3)+0.45  # natural gap, next scene never too fast
+        if project.get("own_narration") and Path(project["own_narration"]).exists():
+            total_w=sum(len(x["narration"].split()) for x in scenes); before=sum(len(x["narration"].split()) for x in scenes[:sc["idx"]])
+            src_d=dur(project["own_narration"]); start=src_d*before/max(total_w,1); seg=src_d*len(sc["narration"].split())/max(total_w,1)
+            subprocess.run(["ffmpeg","-y","-ss",f"{start:.3f}","-t",f"{seg:.3f}","-i",project["own_narration"],"-codec:a","libmp3lame",str(mp3)],check=True,capture_output=True)
+            engine,words="own-narration",None
+        else:
+            engine,words=asyncio.run(tts_scene(sc["narration"],voice_render,mp3))
+        d=max(dur(mp3)+0.45, sc.get("timing_ms",0)/1000.0)  # ms timing / natural gap, next scene never too fast
         nwords=len(sc["narration"].split())
         frames=int(d*fps)
         # word timing: real boundaries if available else even spread
@@ -388,16 +456,21 @@ def build(project):
                 flow.append(f"Scene {sc['idx']+1}: fair-use clip {f['url']} @{f.get('start',0)}s, our narration. {sc['narration']}")
                 print(f"scene {sc['idx']+1}/{len(scenes)} {d:.1f}s FOOTAGE {engine}"); continue
             print(f"scene {sc['idx']+1} footage fallback to whiteboard",file=sys.stderr)
+        silent=str(raw)+".silent.mp4"
         ff=subprocess.Popen(["ffmpeg","-y","-f","rawvideo","-pix_fmt","rgb24","-s",f"{W}x{H}",
-            "-r",str(fps),"-i","-","-i",str(mp3),"-filter:a","apad=pad_dur=0.45",
+            "-r",str(fps),"-i","-","-an",
             "-c:v","libx264","-pix_fmt","yuv420p","-crf","19","-preset","veryfast",
-            "-c:a","aac","-t",f"{d:.3f}",str(raw)],stdin=subprocess.PIPE,
+            "-t",f"{d:.3f}",silent],stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,stderr=open(str(raw)+".log","wb"))
         for fr in range(frames):
             t=fr/fps
-            img=render_scene(sc,style,W,H,min(1,t/1.4),shown(t),nwords,project["title"])
-            ff.stdin.write(img.tobytes())
+            img=render_scene(sc,style,W,H,min(1,t/1.4),shown(t),nwords,project["title"],overlay)
+            try: ff.stdin.write(img.tobytes())
+            except BrokenPipeError: break
         ff.stdin.close(); ff.wait()
+        subprocess.run(["ffmpeg","-y","-i",silent,"-i",str(mp3),"-filter:a",f"apad=whole_dur={d:.3f}",
+            "-map","0:v","-map","1:a","-c:v","copy","-c:a","aac","-t",f"{d:.3f}",str(raw)],
+            check=True,capture_output=True)
         seg_files.append(raw)
         manifest["scenes"].append({**sc,"duration":round(d,2),"tts_engine":engine})
         flow.append(f"Scene {sc['idx']+1}: {sc['title']} — whiteboard explainer, hand draws {pick_icon(sc)} diagram, "
@@ -405,9 +478,18 @@ def build(project):
         print(f"scene {sc['idx']+1}/{len(scenes)} {d:.1f}s {engine}")
     lst=outdir/"concat.txt"; lst.write_text("".join(f"file '{p.resolve()}'\n" for p in seg_files))
     final=outdir/"final.mp4"
+    raw_final=outdir/"final-raw.mp4"
     subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(lst),
-        "-af","loudnorm=I=-14:TP=-2:LRA=11,alimiter=limit=0.7,alimiter=limit=0.89","-c:v","copy","-c:a","aac",str(final)],
+        "-af","loudnorm=I=-14:TP=-2:LRA=11,alimiter=limit=0.7,alimiter=limit=0.89","-c:v","copy","-c:a","aac",str(raw_final)],
         check=True,capture_output=True)
+    if project.get("music") and Path(project["music"]).exists():
+        vol=float(project.get("music_volume",0.12))
+        r=subprocess.run(["ffmpeg","-y","-i",str(raw_final),"-stream_loop","-1","-i",project["music"],
+          "-filter_complex",f"[1:a]volume={vol}[m];[0:a][m]amix=inputs=2:duration=first:dropout_transition=2[a]",
+          "-map","0:v","-map","[a]","-c:v","copy","-c:a","aac","-shortest",str(final)],capture_output=True)
+        if r.returncode!=0: raw_final.replace(final)
+    else:
+        raw_final.replace(final)
     # chapters + captions srt + flow prompts + storyboard
     t=0; chapters=[]; srt=[]
     for i,sc in enumerate(manifest["scenes"]):
@@ -422,7 +504,7 @@ def build(project):
     manifest["duration"]=round(t,2); manifest["final"]=str(final)
     (outdir/"storyboard.json").write_text(json.dumps(manifest,indent=1))
     # thumbnail: title scene frame
-    thumb=make_thumbnail(project["thumb_lines"],W,H) if project.get("thumb_lines") else render_scene(scenes[0],style,W,H,1.0,0,1,project["title"])
+    thumb=make_thumbnail(project["thumb_lines"],min(W,1920),min(H,1080)) if project.get("thumb_lines") else render_scene(scenes[0],style,W,H,1.0,0,1,project["title"],overlay)
     thumb.save(outdir/"thumbnail.jpg",quality=92)
     print(json.dumps({"final":str(final),"duration":manifest["duration"],"scenes":len(scenes)}))
     return manifest
@@ -434,11 +516,20 @@ if __name__=="__main__":
     ap.add_argument("--style",default="whiteboard",choices=list(STYLES))
     ap.add_argument("--kind",default="explainer",choices=list(TEMPLATES))
     ap.add_argument("--voice"); ap.add_argument("--channel",default="default")
-    ap.add_argument("--aspect",default="16:9"); ap.add_argument("--slug")
+    ap.add_argument("--aspect",default="16:9",choices=["16:9","9:16","1:1","4:5"]); ap.add_argument("--slug")
+    ap.add_argument("--language",default="en"); ap.add_argument("--languages",default="")
+    ap.add_argument("--voice-instructions",default=""); ap.add_argument("--video-instructions",default="")
+    ap.add_argument("--logo"); ap.add_argument("--avatar"); ap.add_argument("--brand"); ap.add_argument("--media",default="")
+    ap.add_argument("--music"); ap.add_argument("--own-narration"); ap.add_argument("--pen-mode",default="pen",choices=list(PEN_MODES))
+    ap.add_argument("--resolution",default="1080p",choices=["1080p","4k"]); ap.add_argument("--storyboard-only",action="store_true")
     a=ap.parse_args()
     if a.project:
         build(json.loads(Path(a.project).read_text())); raise SystemExit
-    script=a.script or (Path(a.doc).read_text() if a.doc else None)
+    script=a.script
+    if not script and a.doc:
+        try:
+            from ultra import extract_document; script=extract_document(a.doc)
+        except Exception: script=Path(a.doc).read_text(errors="ignore")
     if not script and a.prompt:  # prompt -> script scaffold (LLM seat can replace via --script)
         script=(f"{a.prompt}. Here is the simple idea most people miss. "
                 f"First, look at what actually happens step by step. "
@@ -447,4 +538,9 @@ if __name__=="__main__":
                 f"That is why {a.prompt.lower()} matters more than it looks.")
     slug=a.slug or re.sub(r"[^a-z0-9]+","-",a.title.lower()).strip("-")
     build(dict(title=a.title,script=script,style=a.style,kind=a.kind,voice=a.voice,
-               channel=a.channel,aspect=a.aspect,slug=slug))
+               channel=a.channel,aspect=a.aspect,slug=slug,language=a.language,
+               languages=[x for x in a.languages.split(",") if x][:10],
+               voice_instructions=a.voice_instructions,video_instructions=a.video_instructions,
+               logo=a.logo,avatar=a.avatar,brand=a.brand,media=[x for x in a.media.split(",") if x],
+               music=a.music,own_narration=a.own_narration,pen_mode=a.pen_mode,
+               resolution=a.resolution,storyboard_only=a.storyboard_only))

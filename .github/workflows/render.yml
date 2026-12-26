@@ -1,5 +1,5 @@
 name: WhiteboardForge render
-on: {workflow_dispatch: {inputs: {project: {default: ""}, title: {default: "Sample"}, prompt: {default: ""}, script: {default: ""}, style: {default: whiteboard}, kind: {default: money}, channel: {default: chronos-ledger}}}}
+on: {workflow_dispatch: {inputs: {project: {default: ""}, title: {default: "Sample"}, prompt: {default: ""}, script: {default: ""}, style: {default: whiteboard}, kind: {default: money}, channel: {default: chronos-ledger}, aspect: {default: "16:9"}, language: {default: en}, pen_mode: {default: pen}, brand: {default: ""}}}}
 jobs:
   render:
     runs-on: ubuntu-latest
@@ -8,9 +8,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu
       - run: pip install pillow edge-tts yt-dlp
+      - run: python3 -m unittest test_ultra test_watchdog -v
       - run: |
           if [ -n "${{inputs.project}}" ]; then python3 forge.py --project "projects-src/${{inputs.project}}.json";
-          else python3 forge.py --title "${{inputs.title}}" --prompt "${{inputs.prompt}}" --script "${{inputs.script}}" --style "${{inputs.style}}" --kind "${{inputs.kind}}" --channel "${{inputs.channel}}"; fi
+          else python3 forge.py --title "${{inputs.title}}" --prompt "${{inputs.prompt}}" --script "${{inputs.script}}" --style "${{inputs.style}}" --kind "${{inputs.kind}}" --channel "${{inputs.channel}}" --aspect "${{inputs.aspect}}" --language "${{inputs.language}}" --pen-mode "${{inputs.pen_mode}}" --brand "${{inputs.brand}}"; fi
       - uses: actions/upload-artifact@v4
         with:
           name: explainer-${{inputs.project}}

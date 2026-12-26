@@ -17,7 +17,15 @@ button{background:#ffcf3f;border:0;padding:13px 20px;border-radius:10px;font-wei
 <label>Video kind / template</label><select id=kind></select>
 <label>Channel (sets our voice)</label><select id=channel></select>
 <label>Voice — our Google TTS list (Gemini 3.8 Flash TTS)</label><select id=voice></select>
-<label>Aspect</label><select id=aspect><option>16:9</option><option>9:16</option></select>
+<label>Aspect</label><select id=aspect><option>16:9</option><option>9:16</option><option>1:1</option><option>4:5</option></select>
+<label>Language (45+ unlocked)</label><input id=language value=en>
+<label>Pen mode</label><select id=pen><option>pen</option><option>stylus</option><option>marker</option><option>none</option></select>
+<label>Voice instructions</label><input id=vinstr placeholder="warm, slower, confident...">
+<label>Video instructions</label><input id=vidinstr placeholder="focus on numbers, skip intro...">
+<label>Brand / logo text</label><input id=brand placeholder="Channel name">
+<label>Natural-language edit</label><input id=editinstr placeholder="rename scene 2 to The Turning Point">
+<button onclick=storyboard()>📋 Storyboard / script review first</button>
+<pre id=board style="white-space:pre-wrap;max-height:220px;overflow:auto"></pre>
 <label>Google video clips</label><select id=gvid><option>Whiteboard only (free)</option>
 <option>+ Flow Veo 3.1 Lite clips (free 50 credits/day)</option>
 <option>+ Flow Gemini Omni Flash 1.2 clips</option></select>
@@ -37,14 +45,15 @@ Object.keys(CH).forEach(c=>$('channel').innerHTML+=`<option>${c}</option>`);
 VOICES.forEach(v=>$('voice').innerHTML+=`<option value="${v.name}">${v.name} — ${v.character} (${v.gender})</option>`);
 $('channel').onchange=()=>{let v=CH[$('channel').value];[...$('voice').options].forEach(o=>{if(o.value.startsWith(v.split(' ')[0]))$('voice').value=o.value})};
 $('doc').onchange=e=>e.target.files[0].text().then(t=>$('script').value=t);
-['Unlimited minutes','No watermark','Color + 3D','Branding/logo','API','Captions','Chapters','Storyboard','Scene editing','9:16 Shorts','Flow Veo clips','All 30 Google voices'].forEach(c=>$('chips').innerHTML+=`<span class=chip>✓ ${c}</span>`);
+['Unlimited minutes','No watermark','Color + 3D','Branding/logo','API','Captions','Chapters','Storyboard','Scene editing','9:16 Shorts','Flow Veo clips','All 30 Google voices','45+ languages','Avatar presenter','Own narration','Voice profile','Custom style','Team unlimited','API+SDK+MCP','Podcast RSS','4K','Frame editing','Music','PiP media'].forEach(c=>$('chips').innerHTML+=`<span class=chip>✓ ${c}</span>`);
 async function render(){$('status').textContent='Rendering...';
  let r=await fetch('/api/render',{method:'POST',headers:{'Content-Type':'application/json'},
  body:JSON.stringify({title:$('title').value,prompt:$('prompt').value,script:$('script').value,
- style:$('style').value,kind:$('kind').value,channel:$('channel').value,voice:$('voice').value,aspect:$('aspect').value})});
+ style:$('style').value,kind:$('kind').value,channel:$('channel').value,voice:$('voice').value,aspect:$('aspect').value,language:$('language').value,pen_mode:$('pen').value,voice_instructions:$('vinstr').value,video_instructions:$('vidinstr').value,brand:$('brand').value})});
  let j=await r.json();let iv=setInterval(async()=>{let s=await(await fetch('/api/jobs')).json();
   let job=s[j.job];$('status').textContent=job.status+(job.duration?` — ${job.duration}s, ${job.scenes} scenes`:'');
   if(job.status=='done'){clearInterval(iv);$('player').src=job.final}
   if(job.status=='failed'){clearInterval(iv);$('status').textContent='Failed: '+job.error}},3000)}
+async function storyboard(){let r=await fetch('/api/storyboard',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:$('title').value,script:$('script').value||$('prompt').value,kind:$('kind').value})});let j=await r.json();window._scenes=j.scenes;if($('editinstr').value){let e=await fetch('/api/edit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scenes:j.scenes,instruction:$('editinstr').value})});j=await e.json();window._scenes=j.scenes}$('board').textContent=j.scenes.map(s=>(s.idx+1)+'. '+s.title+' ['+s.diagram+'] '+s.narration).join('\n')}
 fetch('/api/projects').then(r=>r.json()).then(p=>$('projects').innerHTML=p.map(x=>`<div>🎞 ${x}</div>`).join('')||'—').catch(()=>{});
 </script></body></html>
